@@ -1,10 +1,13 @@
 # aeh-skill-eval
 
-Version 3.1.0 evaluates an explicit array of skills through one installed
+Version 4.0.0 evaluates an explicit array of skills through one installed
 `abeval batch` invocation. The CLI runs the existing single-skill workflow in
 sequence; configured plugin trees, MCP fixtures, tiers, policy, reporting, and
-PostgreSQL/S3/Compass persistence are unchanged. Separate pipeline runs may run
+PostgreSQL and S3 persistence are supported. Compass publication belongs in
+post-build integration after attestation verification. Separate pipeline runs may run
 concurrently. An empty list is a successful no-op.
+
+When upgrading from 3.1.0, remove `compass` from the evaluator's `persist` setting and drop `compass-secret` and `compass-token-key` from the evaluator inputs. The post-build publisher receives its own credentials. [Inspect the consuming build's resolved Task](../../docs/build-and-update.md#inspect-a-consumers-bundles)
 
 ## Steps
 
@@ -35,12 +38,12 @@ newer is required; pin it by digest in consuming pipelines.
 | `changed-skills` | `[]` | Ordered skill identifiers from the prepared plugin inventory. An empty list is a successful no-op. |
 | `submission-revision` | `Required` | Evaluated source commit SHA. |
 | `source-artifact` | `Required` | Trusted source artifact for the evaluated revision. |
-| `evaluation-image` | `Required` | Digest-pinned CLI 0.6.0+ image with both scanners, unchanged AEH runtime, model clients, and storage clients. |
+| `evaluation-image` | `Required` | Digest-pinned CLI 0.6.0+ image with both scanners, pinned AEH runtime, model clients, and storage clients. |
 | `component-manifest` | `Disabled` | Trusted-source-relative package manifest for complete plugin evidence. |
 | `tiers` | `1` | Evaluation tiers passed directly to the CLI: 1, 2, or 1,2. |
 | `n-concurrent` | `1` | Maximum AEH trial cases run concurrently by the CLI. |
 | `aeh-image` | `quay.io/ecosystem-appeng/agent-eval-harness:v1.0.2-trial@sha256:374b28704de8562ae2d6130d84d8d33d99db7dfe9680315034b10db5308cc983` | Trial image pullable by the workload cluster; used for Tier 2. |
-| `persist` | `Disabled` | Optional evaluation persistence: postgres,s3,compass. OCI evidence attachment is controlled by image-url and image-digest. |
+| `persist` | `Disabled` | Optional PostgreSQL and S3 persistence. OCI evidence attachment is controlled by image-url and image-digest. |
 | `persistence-required` | `true` | Treat selected publication failures as errors. |
 | `image-url` | `Disabled` | Built component image repository for OCI report attachment. |
 | `image-digest` | `Disabled` | Built component image digest for OCI report attachment. |
@@ -61,13 +64,25 @@ newer is required; pin it by digest in consuming pipelines.
 | `database-secret` | `ab-eval-db-credentials` | Konflux Secret with database-url and optional database-tls-route-host. |
 | `s3-secret` | `minio-credentials` | Konflux Secret with endpoint-url, root-user, root-password, optional insecure-skip-tls-verify. |
 | `s3-bucket` | `ab-eval-reports` | S3 publication bucket. |
-| `compass-secret` | `compass-facts-api` | Konflux Secret containing the Compass bearer token. |
-| `compass-token-key` | `token` | Key injected as `ABEVAL_COMPASS_TOKEN`; use `COMPASS_STAGE_TOKEN` with the pilot's existing Secret. |
 | `ca-bundle-configmap` | `trusted-ca-bundle` | Optional Konflux ConfigMap with trusted CA bundle at ca-bundle.crt. |
 | `otel-exporter-endpoint` | `Disabled` | Optional OTLP/gRPC collector endpoint. |
 | `command-timeout` | `7200` | Timeout in seconds for each external AEH command. |
 | `timeout-retries` | `1` | Additional attempts for a timed-out AEH arm; 0-5, never retry verdict failures. |
 | `fail-on-non-success` | `true` | Fail after emission when static or required-publication gates fail. |
+
+### Telco model and endpoint example
+
+The Telco push uses Task 4.0.0 with v5.1 runner and trial images. The Pipeline forwards the configured review, agent and judge model strings to the evaluator. The PR uses Tier 1 and leaves these overrides at their Pipeline defaults. Preserve the punctuation of the model string required by each client. [Telco push inputs](https://github.com/nemerna/ai-sandbox/blob/e40de6604ff565614c183d2e968da3c7c737693d/.tekton/rh-telco-push.yaml) · [Telco PR inputs](https://github.com/nemerna/ai-sandbox/blob/e40de6604ff565614c183d2e968da3c7c737693d/.tekton/rh-telco-pull_request.yaml)
+
+| Task parameter | Value in the Telco push | Evaluator environment |
+|---|---|---|
+| `llm-model` | `rits/zai-org/glm-5-3` | `ABEVAL_LLM_MODEL` |
+| `aeh-model-override` | `anthropic/rits/zai-org/glm-5-3` | `ABEVAL_MODEL` |
+| `aeh-judge-model-override` | `anthropic:/rits/zai-org/glm-5-3` | `ABEVAL_JUDGE_MODEL` |
+| `llm-api-base` | `https://api.enmaas.devshift.net/v1` | `ABEVAL_LLM_BASE_URL`, `ABEVAL_JUDGE_BASE_URL` |
+| `agent-api-base` | `https://api.enmaas.devshift.net` | `ABEVAL_AGENT_BASE_URL` |
+
+`llm-secret` supplies the `api-key` entry to the evaluator. `workload-credentials-secret` names the Secret in the workload namespace used by trial pods. The push opts into `skill-review=true` and `submission-review=on`, selects `rh-telco-eval-trusted-ca`, and sets `insecure-ssl=false`. Supply the gateway settings, trusted CA and Secret names for your own tenant. [Runtime image pins](../../docs/onboarding.md#1-inspect-the-actual-consumer)
 
 ## Results and workspaces
 
@@ -75,7 +90,7 @@ newer is required; pin it by digest in consuming pipelines.
 |---|---|
 | `TEST_OUTPUT` | Standard Konflux Tier 1 result. |
 | `IMAGES_PROCESSED` | Standard pullspec and digest coverage. |
-| `PLUGIN_EVALUATION` | Compact component identity and evidence digest; empty for legacy batches. |
+| `PLUGIN_EVALUATION` | Compact component identity, policy scores, and the digest of the full evaluator facts in the OCI report; empty for legacy batches. |
 | `TEST_OUTPUT_TIER_A` | Aggregate static result; unrequested tiers are excluded. |
 | `TEST_OUTPUT_TIER_B` | Aggregate informational trial result. |
 | `TEST_OUTPUT_PUBLICATION` | Aggregate application publication plus required OCI attachment. |
@@ -96,7 +111,7 @@ contracts. The optional CA bundle is mounted from `ca-bundle-configmap`.
 ## Usage
 
 This fragment uses the preparation, build, and tier selection results from the
-native per-plugin pipeline. [Reference pipeline](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/konflux/pipelines/plugin-component-build.yaml)
+native per-plugin pipeline. [Consumer wiring and PipelineRun examples](../../docs/onboarding.md)
 
 ```yaml
 - name: evaluate-skill

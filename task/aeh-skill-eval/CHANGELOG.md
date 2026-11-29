@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.0.0
+
+- Move Compass fact publication to the post-build integration PipelineRun.
+- Remove `compass-secret` and `compass-token-key` from the evaluator. The evaluator rejects `compass` in `persist` before calling `abeval batch`. PostgreSQL, S3 and OCI report attachment remain available.
+
 ## 3.1.0
 
 - Add `compass-token-key`, defaulting to `token` for existing consumers.

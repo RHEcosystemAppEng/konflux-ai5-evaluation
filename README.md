@@ -1,52 +1,25 @@
 # Reusable Konflux plugin build Tasks
 
-These versioned Tekton Tasks produce build evidence for native, per-plugin
-Konflux Components. Official Enterprise Contract policies make market decisions.
-The managed release team owns its ECP, RPA, release pipeline and credentials.
+This catalog supplies four Tekton Tasks for building a plugin Component. The developer-tenant operator and plugin owner review the approved bundle references in the consumer PipelineRun. The evaluator and evidence Tasks produce facts about the selected image. Enterprise Contract (EC) uses those facts when it evaluates the Snapshot.
 
-Task layout, versioning, linting, and integration tests follow `task-repo-shared-ci`.
-[Shared CI setup](SHARED-CI.md)
+## Start with the job you need to do
 
-## Supported Task catalog
+| Job | Guide |
+|---|---|
+| Add a plugin, author a Tier 2 submission or request evaluation | [Plugin owner guide](https://gitlab.cee.redhat.com/ai5-marketplace/agentic-plugins/-/blob/per-plugin-componnent/docs/native-plugin-publication.md) |
+| Connect the prepared inventory, evaluator, report and evidence Tasks | [Consumer wiring](docs/onboarding.md) |
+| Build or update an evaluator image or Task bundle | [Build, test and roll out a bundle](docs/build-and-update.md) |
+| Diagnose an EC denial or run a release | [Managed operator runbook](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/RUNBOOK.md) |
 
-| Task | Version | Responsibility |
-|---|---|---|
-| [aeh-skill-eval](task/aeh-skill-eval/README.md) | 3.1.0 | Evaluate the package; emit schema-2 signed scores and attach complete reports |
-| [verify-plugin-evidence](task/verify-plugin-evidence/README.md) | 1.0.0 | Bind actual image, package inventory, report hashes and score evidence |
-| [collect-plugin-context](task/collect-plugin-context/README.md) | 1.0.0 | Collect ownership, lifecycle and requested Compass observations |
-| [check-pr-label](task/check-pr-label/README.md) | 0.2.2 | Select optional Tier 2 from the `evaluate` label on a GitLab MR or an upstream GitHub PR |
+## Task interfaces
 
-Tier 1 is always selected. The label is not required for redhat-only. Missing
-behavior stays unavailable. Task success records evidence collection/execution;
-it does not grant market eligibility. Tekton Chains includes the declared results
-in signed image provenance. Native EC checks approved producers and every skill.
+| Task | Result used downstream |
+|---|---|
+| [aeh-skill-eval](task/aeh-skill-eval/README.md) | Evaluates every ID in the package. Emits `PLUGIN_EVALUATION`, tier and publication results, and the digest-addressed report reference. |
+| [verify-plugin-evidence](task/verify-plugin-evidence/README.md) | Compares the actual image, complete inventory, report archive and compact scores. Emits `PLUGIN_VERIFICATION`. |
+| [collect-plugin-context](task/collect-plugin-context/README.md) | Reads Compass ownership, lifecycle and requested SoundChecks. Emits `COMPASS_CONTEXT` bound to the package, image and source revision. |
+| [check-pr-label](task/check-pr-label/README.md) | Resolves explicit tiers or looks up the merged change and emits `tiers` and `should-evaluate`. |
 
-Start with [onboarding](docs/onboarding.md). Task READMEs describe interfaces,
-Secrets and workspaces. The native reference build is
-[plugin-pipeline](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/konflux/pipelines/plugin-component-build.yaml).
+The catalog provides evaluator 4.0.0, verifier and context collector 1.0.0, and label selector 0.2.2. The Telco reference build uses evaluator 4.0.0 with v5.1 runner and trial images and a newer 0.3.0 label selector. See [consumer wiring](docs/onboarding.md) for the full runtime pins and [bundle inspection](docs/build-and-update.md#inspect-a-consumers-bundles) for how to read the exact Task used by a build.
 
-Preparation uses the official Konflux `run-script-oci-ta` Task and the approved
-`plugin-pipeline` tools image. The shared build Pipeline owns its command and
-result wiring; this catalog contains only the four domain Tasks above.
-
-## Publication and validation
-
-Bundles are published manually under
-`quay.io/ecosystem-appeng/konflux-skill-evaluation/<task-name>:<version>`:
-
-```sh
-hack/build-and-push-bundles.sh TASK_NAME
-make test
-hack/checkton-local.sh
-hack/missing-ta-tasks.sh
-```
-
-Pin the returned digest in consumers and their managed producer allowlists.
-Task changes require a version bump and CHANGELOG entry; see
-[shared CI standards](SHARED-CI.md). Executable local smokes use `ABEVAL_TEST_CLI`.
-Registry access and cluster integration are separate from local validation.
-
-Legacy Matrix aggregation, catalog-SHA discovery/registration Tasks and their
-onboarding examples have been removed. Plugin coverage comes from the immutable
-package inventory; publication is governed by native Snapshots, EC and managed
-ReleasePlans/Admissions. Historical implementations remain in Git history.
+The upstream `run-script-oci-ta` preparation Task and shared `plugin-component-build` Pipeline are separately resolved build dependencies. The build Pipeline's bundle reference is recorded in the consumer PipelineRun. The catalog's Makefile builds the Task bundles in this repository. [Shared CI and Task integration tests](SHARED-CI.md)

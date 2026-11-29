@@ -15,13 +15,12 @@ STEPS = {s["name"]: s for s in TASK["steps"]}
 
 
 class TaskContracts(unittest.TestCase):
-    def test_compass_credential_key_is_selected_by_the_consumer(self):
+    def test_evaluation_has_no_compass_write_credential(self):
         params = {p["name"]: p for p in TASK["params"]}
         env = {e["name"]: e for e in STEPS["evaluate"]["env"]}
-        self.assertEqual(params["compass-token-key"]["default"], "token")
-        reference = env["ABEVAL_COMPASS_TOKEN"]["valueFrom"]["secretKeyRef"]
-        self.assertEqual(reference["name"], "$(params.compass-secret)")
-        self.assertEqual(reference["key"], "$(params.compass-token-key)")
+        self.assertNotIn("compass-token-key", params)
+        self.assertNotIn("compass-secret", params)
+        self.assertNotIn("ABEVAL_COMPASS_TOKEN", env)
 
     def test_array_is_passed_as_arguments_without_shell_interpolation(self):
         for name in ("evaluate", "emit-results"):
@@ -45,6 +44,26 @@ class TaskContracts(unittest.TestCase):
         self.assertEqual(params["insecure-ssl"]["default"], "false")
         env = {e["name"]: e for e in STEPS["evaluate"]["env"]}
         self.assertEqual(env["ABEVAL_INSECURE_SSL"]["value"], "$(params.insecure-ssl)")
+
+    def test_review_agent_and_judge_receive_their_separate_model_inputs(self):
+        env = {entry["name"]: entry for entry in STEPS["evaluate"]["env"]}
+        bindings = {
+            "ABEVAL_LLM_MODEL": "llm-model",
+            "ABEVAL_MODEL": "aeh-model-override",
+            "ABEVAL_JUDGE_MODEL": "aeh-judge-model-override",
+            "ABEVAL_LLM_BASE_URL": "llm-api-base",
+            "ABEVAL_JUDGE_BASE_URL": "llm-api-base",
+            "ABEVAL_AGENT_BASE_URL": "agent-api-base",
+            "ABEVAL_CREDENTIALS_SECRET": "workload-credentials-secret",
+            "ABEVAL_TRIAL_IMAGE": "aeh-image",
+        }
+        for variable, parameter in bindings.items():
+            with self.subTest(variable=variable):
+                self.assertEqual(env[variable]["value"], f"$(params.{parameter})")
+        for role in ("LLM", "AGENT", "JUDGE"):
+            with self.subTest(role=role):
+                key = env[f"ABEVAL_{role}_API_KEY"]["valueFrom"]["secretKeyRef"]
+                self.assertEqual((key["name"], key["key"]), ("$(params.llm-secret)", "api-key"))
 
     def test_trial_case_concurrency_is_configurable(self):
         params = {p["name"]: p for p in TASK["params"]}
@@ -92,6 +111,13 @@ class ExecutableTaskSmoke(unittest.TestCase):
         emitted = self.execute("emit-results", [])
         self.assertEqual(emitted.returncode, 0, emitted.stderr)
         self.assertEqual(json.loads((self.batch / "summary.json").read_text())["items"], [])
+
+    def test_compass_persistence_is_rejected_before_evaluating(self):
+        self.env["ABEVAL_PERSIST"] = "postgres, compass"
+        result = self.execute("evaluate", [])
+        self.assertEqual(result.returncode, 2)
+        self.assertIn("published after build verification", result.stderr)
+        self.assertFalse(self.batch.exists())
 
     def test_packaged_archive_is_accessible_to_the_attachment_image_uid(self):
         import stat

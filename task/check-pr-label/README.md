@@ -1,8 +1,9 @@
 # check-pr-label
 
 Version 0.2.2 resolves evaluation tiers for GitLab Component builds, including
-commits mirrored from an upstream GitHub repository. Existing
-0.1.0 bundles retain their previous interface and behavior.
+commits mirrored from an upstream GitHub repository. The `rh-sre` and
+`rh-telco` reference builds pin version 0.3.0. See the [integration examples](../../docs/onboarding.md)
+and [inspect the resolved Task](../../docs/build-and-update.md#inspect-a-consumers-bundles) for the interface your build uses.
 
 | `tiers` | Behavior |
 |---|---|
