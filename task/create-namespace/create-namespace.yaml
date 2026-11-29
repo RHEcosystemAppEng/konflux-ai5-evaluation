@@ -20,25 +20,24 @@ spec:
       type: string
       default: ""
       description: Pipeline run ID used to generate a unique namespace name; falls back to task run UID if empty
-    - name: backend-endpoints
+    - name: endpoints-secret
       type: string
-      default: ""
+      default: "mcp-eval-endpoints"
       description: >-
-        Comma-separated IP:port destinations for sandbox backends (TCP).
-        IPv6 addresses must be bracketed. Hostnames are not supported by
-        Kubernetes NetworkPolicy. Empty means no backend egress.
-    - name: llm-endpoints
+        Secret in the Konflux TaskRun namespace with optional
+        backend-endpoints and openapi-endpoints keys.
+    - name: llm-agent-secret
       type: string
-      default: ""
-      description: Comma-separated IP:port LLM destinations, for behavioral Jobs only.
-    - name: compass-endpoints
+      default: "mcp-eval-llm-agent"
+      description: Target-cluster LLM agent Secret with an egress-endpoints key; empty skips the lookup.
+    - name: compass-secret
       type: string
-      default: ""
-      description: Comma-separated IP:port Compass destinations, for conformance and publisher Jobs only.
-    - name: openapi-endpoints
+      default: "mcp-eval-compass"
+      description: Target-cluster Compass Secret with an egress-endpoints key; empty skips the lookup.
+    - name: secrets-namespace
       type: string
-      default: ""
-      description: Comma-separated IP:port external OpenAPI destinations, for conformance Jobs only.
+      default: "default"
+      description: Namespace of the LLM agent and Compass Secrets on the target cluster.
     - name: service-port
       type: string
       default: "8080"
@@ -82,15 +81,27 @@ spec:
         - name: TASK_RUN_UID
           value: $(context.taskRun.uid)
         - name: BACKEND_ENDPOINTS
-          value: $(params.backend-endpoints)
-        - name: LLM_ENDPOINTS
-          value: $(params.llm-endpoints)
-        - name: COMPASS_ENDPOINTS
-          value: $(params.compass-endpoints)
+          valueFrom:
+            secretKeyRef:
+              name: $(params.endpoints-secret)
+              key: backend-endpoints
+              optional: true
         - name: OPENAPI_ENDPOINTS
-          value: $(params.openapi-endpoints)
+          valueFrom:
+            secretKeyRef:
+              name: $(params.endpoints-secret)
+              key: openapi-endpoints
+              optional: true
+        - name: LLM_AGENT_SECRET
+          value: $(params.llm-agent-secret)
+        - name: COMPASS_SECRET
+          value: $(params.compass-secret)
+        - name: SECRETS_NAMESPACE
+          value: $(params.secrets-namespace)
         - name: SERVICE_PORT
           value: $(params.service-port)
+        - name: EVALUATOR_ROLES
+          value: "[conformance, behavioral]"
         - name: DNS_NAMESPACE
           value: $(params.dns-namespace)
         - name: DNS_PORT
@@ -106,12 +117,8 @@ spec:
 
         _ID="${PIPELINE_RUN_ID:-$TASK_RUN_UID}"
         RUN_ID=$(printf '%s' "$_ID" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g' | cut -c1-40 | sed 's/^-*//;s/-*$//')
-        if [ -z "$RUN_ID" ]; then
-          echo "ERROR: Run ID yields empty namespace suffix" >&2
-          exit 1
-        fi
         NAMESPACE="mcp-eval-${RUN_ID}"
-        LABEL_RUN_ID=$(printf '%s' "$_ID" | sed 's/[^a-zA-Z0-9._-]/_/g' | cut -c1-63 | sed 's/^[^a-zA-Z0-9]*//;s/[^a-zA-Z0-9]*$//')
+        LABEL_RUN_ID=$(printf '%s' "$_ID" | sed 's/[^a-zA-Z0-9._-]/_/g' | cut -c1-63)
         echo "Namespace: $NAMESPACE"
 
         for PORT in "$SERVICE_PORT" "$DNS_PORT"; do
@@ -127,10 +134,22 @@ spec:
           exit 1
         fi
 
+        read_target_endpoints() {
+          [ -n "$1" ] || return 0
+          oc get "secret/$1" -n "$SECRETS_NAMESPACE" --ignore-not-found \
+            -o 'jsonpath={.data.egress-endpoints}' | base64 --decode
+        }
+        declare -A ENDPOINT_LISTS=(
+          [BACKEND]="${BACKEND_ENDPOINTS:-}"
+          [OPENAPI]="${OPENAPI_ENDPOINTS:-}"
+        )
+        ENDPOINT_LISTS[LLM]=$(read_target_endpoints "$LLM_AGENT_SECRET")
+        ENDPOINT_LISTS[COMPASS]=$(read_target_endpoints "$COMPASS_SECRET")
+
         declare -A EGRESS_RULES
         for GROUP in BACKEND LLM COMPASS OPENAPI; do
           PARAMETER="${GROUP}_ENDPOINTS"
-          DESTINATIONS="${!PARAMETER}"
+          DESTINATIONS="${ENDPOINT_LISTS[$GROUP]}"
           EGRESS_RULES[$GROUP]=""
           [ -n "$DESTINATIONS" ] || continue
           if [[ "$DESTINATIONS" == ,* || "$DESTINATIONS" == *, || "$DESTINATIONS" == *,,* || "$DESTINATIONS" == *$'\n'* ]]; then
@@ -140,29 +159,24 @@ spec:
           IFS=',' read -r -a ENDPOINTS <<< "$DESTINATIONS"
           for ENDPOINT in "${ENDPOINTS[@]}"; do
             ENDPOINT=$(printf '%s' "$ENDPOINT" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
-            if [[ "$ENDPOINT" =~ ^(([0-9]{1,3}\.){3}[0-9]{1,3}):([0-9]{1,5})$ ]]; then
-              ADDRESS="${BASH_REMATCH[1]}"
-              PORT="${BASH_REMATCH[3]}"
-              IFS='.' read -r -a OCTETS <<< "$ADDRESS"
-              for OCTET in "${OCTETS[@]}"; do
-                if ((10#$OCTET > 255)) || [[ "$OCTET" =~ ^0[0-9]+$ ]]; then
-                  echo "ERROR: Invalid IPv4 address in $PARAMETER" >&2
-                  exit 1
-                fi
-              done
-              CIDR="$ADDRESS/32"
-            elif [[ "$ENDPOINT" =~ ^\[([0-9a-fA-F:]+)\]:([0-9]{1,5})$ ]]; then
-              CIDR="${BASH_REMATCH[1]}/128"
-              PORT="${BASH_REMATCH[2]}"
-            else
-              echo "ERROR: $PARAMETER requires IP:port or [IPv6]:port; hostnames and URLs cannot be enforced by NetworkPolicy" >&2
+            if [[ ! "$ENDPOINT" =~ ^(([0-9]{1,3}\.){3}[0-9]{1,3}):([0-9]{1,5})$ ]]; then
+              echo "ERROR: $PARAMETER requires IPv4:port" >&2
               exit 1
             fi
+            ADDRESS="${BASH_REMATCH[1]}"
+            PORT="${BASH_REMATCH[3]}"
+            IFS='.' read -r -a OCTETS <<< "$ADDRESS"
+            for OCTET in "${OCTETS[@]}"; do
+              if ((10#$OCTET > 255)) || [[ "$OCTET" =~ ^0[0-9]+$ ]]; then
+                echo "ERROR: Invalid IPv4 address in $PARAMETER" >&2
+                exit 1
+              fi
+            done
             if ((10#$PORT < 1 || 10#$PORT > 65535)); then
               echo "ERROR: Invalid port in $PARAMETER" >&2
               exit 1
             fi
-            printf -v RULE '    - to:\n        - ipBlock:\n            cidr: %s\n      ports:\n        - protocol: TCP\n          port: %d\n' "$CIDR" "$((10#$PORT))"
+            printf -v RULE '    - to:\n        - ipBlock:\n            cidr: "%s/32"\n      ports:\n        - protocol: TCP\n          port: %d\n' "$ADDRESS" "$((10#$PORT))"
             EGRESS_RULES[$GROUP]+="$RULE"
           done
         done
@@ -236,7 +250,8 @@ spec:
           podSelector:
             matchExpressions:
               - key: abevalflow/role
-                operator: DoesNotExist
+                operator: In
+                values: [mcp]
           policyTypes: [Ingress]
           ingress:
             - from:
@@ -244,7 +259,7 @@ spec:
                     matchExpressions:
                       - key: abevalflow/role
                         operator: In
-                        values: [conformance, behavioral]
+                        values: $EVALUATOR_ROLES
               ports:
                 - protocol: TCP
                   port: $SERVICE_PORT
@@ -258,14 +273,15 @@ spec:
             matchExpressions:
               - key: abevalflow/role
                 operator: In
-                values: [conformance, behavioral]
+                values: $EVALUATOR_ROLES
           policyTypes: [Egress]
           egress:
             - to:
                 - podSelector:
                     matchExpressions:
                       - key: abevalflow/role
-                        operator: DoesNotExist
+                        operator: In
+                        values: [mcp]
               ports:
                 - protocol: TCP
                   port: $SERVICE_PORT
@@ -273,7 +289,7 @@ spec:
 
         for GROUP in BACKEND LLM COMPASS OPENAPI; do
           case "$GROUP" in
-            BACKEND) SELECTOR='operator: DoesNotExist' ;;
+            BACKEND) SELECTOR='operator: In, values: [mcp]' ;;
             LLM) SELECTOR='operator: In, values: [behavioral]' ;;
             COMPASS) SELECTOR='operator: In, values: [conformance, publisher]' ;;
             OPENAPI) SELECTOR='operator: In, values: [conformance]' ;;

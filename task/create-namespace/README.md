@@ -23,10 +23,10 @@ namespace.
 | name | description | default value | required |
 |---|---|---|---|
 | pipeline-run-id | Pipeline run ID, used to generate a unique namespace name | | true |
-| backend-endpoints | Comma-separated sandbox backend IP:port destinations (TCP) | `""` | false |
-| llm-endpoints | IP:port destinations allowed only for behavioral Jobs | `""` | false |
-| compass-endpoints | IP:port destinations allowed only for conformance/publisher Jobs | `""` | false |
-| openapi-endpoints | External OpenAPI IP:port destinations allowed only for conformance Jobs | `""` | false |
+| endpoints-secret | MCP owner's endpoint Secret in the Konflux TaskRun namespace | `mcp-eval-endpoints` | false |
+| llm-agent-secret | Maintainer's LLM agent Secret on the target cluster. Empty skips the lookup. | `mcp-eval-llm-agent` | false |
+| compass-secret | Maintainer's Compass Secret on the target cluster. Empty skips the lookup. | `mcp-eval-compass` | false |
+| secrets-namespace | Namespace containing the maintainer Secrets on the target cluster | `default` | false |
 | service-port | MCP pod port allowed from evaluator Jobs; match deploy-mcp | `8080` | false |
 | dns-namespace | Namespace of the cluster DNS resolver | `openshift-dns` | false |
 | dns-port | UDP/TCP DNS endpoint port, after Service translation | `5353` | false |
@@ -47,10 +47,22 @@ namespace.
 
 ## Network access
 
-Endpoint lists use comma-separated literal IP:port pairs (TCP), for example
-`192.0.2.10:443,[2001:db8::10]:8443`. Hostnames and URLs are rejected because
-standard NetworkPolicy cannot match them. Addresses and ports must match the
-destination after Service translation. Empty lists add no external access.
+The MCP owner sets `backend-endpoints` and, if needed, `openapi-endpoints`
+in the `mcp-eval-endpoints` Secret in the Konflux PipelineRun namespace.
+Set `openapi-endpoints` only for a spec hosted outside the MCP Service.
+The evaluator-to-MCP rule already covers a spec served through that Service.
+
+Target cluster maintainers add an `egress-endpoints` key to each existing
+`mcp-eval-llm-agent` and `mcp-eval-compass` Secret. The Task reads these keys
+using `target-kubeconfig`, whose identity needs `get` access to those Secrets.
+Set `llm-agent-secret`, `compass-secret`, and `secrets-namespace` in the
+maintained Pipeline to match the Job Tasks when overriding their defaults.
+
+Endpoint lists use comma-separated literal IPv4:port pairs (TCP), for example
+`192.0.2.10:443,192.0.2.11:8443`. The owner of each list resolves hostnames
+using the target cluster's DNS before the run. Addresses and ports must match
+the destination after Service translation and stay valid for the run. Missing
+or empty lists add no external access. Job URLs can keep hostnames for DNS and TLS.
 DNS is allowed separately over UDP and TCP.
 
 | Pods | Allowed outgoing traffic beyond DNS |
@@ -94,12 +106,8 @@ the digest pins in the usage examples.
   params:
   - name: pipeline-run-id
     value: $(context.pipelineRun.name)
-  - name: backend-endpoints
-    value: $(params.BACKEND_ENDPOINTS)
-  - name: llm-endpoints
-    value: $(params.LLM_ENDPOINTS)
-  - name: compass-endpoints
-    value: $(params.COMPASS_ENDPOINTS)
+  - name: endpoints-secret
+    value: mcp-eval-endpoints
   - name: service-port
     value: $(params.SERVICE_PORT)
   workspaces:
@@ -107,6 +115,7 @@ the digest pins in the usage examples.
     workspace: target-kubeconfig
 ```
 
-The consumer Pipeline must declare and pass these endpoint parameters. If an
-external `openapi-url` is configured, also pass its destination through
-`openapi-endpoints`. Namespace teardown removes all policies with the namespace.
+When adopting this Task version, replace the consumer Pipeline's
+`backend-endpoints` Task parameter with the `endpoints-secret` reference above.
+
+Namespace teardown removes all policies with the namespace.

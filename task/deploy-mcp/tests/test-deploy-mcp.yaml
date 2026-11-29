@@ -1,5 +1,4 @@
-# Tests actual Helm deployment using a minimal dummy chart and in-cluster kubeconfig.
-# Creates a basic Helm chart structure and verifies the deployment is created.
+# Tests Helm deployment and readiness in a namespace secured by create-namespace.
 apiVersion: tekton.dev/v1
 kind: Pipeline
 metadata:
@@ -49,40 +48,26 @@ spec:
     - name: create-test-namespace
       runAfter:
         - setup-kubeconfig
-      taskSpec:
-        results:
-          - name: namespace-name
-        steps:
-          - name: create-namespace
-            image: bitnami/kubectl:latest
-            script: |
-              #!/bin/bash
-              set -e
-              NS_NAME="mcp-eval-deploy-test-$(date +%s)"
-              PIPELINE_NS=$(cat /var/run/secrets/kubernetes.io/serviceaccount/namespace)
-
-              echo "Creating test namespace: ${NS_NAME}"
-              kubectl create namespace "${NS_NAME}"
-
-              # Grant appstudio-pipeline SA permissions in ephemeral namespace
-              # (matches production create-namespace task behavior)
-              kubectl apply -f - <<EOF
-              apiVersion: rbac.authorization.k8s.io/v1
-              kind: RoleBinding
-              metadata:
-                name: mcp-eval-ephemeral-access
-                namespace: ${NS_NAME}
-              roleRef:
-                apiGroup: rbac.authorization.k8s.io
-                kind: ClusterRole
-                name: mcp-eval-ephemeral-access
-              subjects:
-                - kind: ServiceAccount
-                  name: appstudio-pipeline
-                  namespace: ${PIPELINE_NS}
-              EOF
-
-              echo -n "${NS_NAME}" > "$(results.namespace-name.path)"
+      taskRef:
+        name: create-namespace
+      params:
+        - name: pipeline-run-id
+          value: "deploy-test-$(context.pipelineRun.uid)"
+        - name: pipeline-sa-name
+          value: "appstudio-pipeline"
+        - name: pipeline-sa-namespace
+          value: "$(context.pipelineRun.namespace)"
+        - name: llm-agent-secret
+          value: ""
+        - name: compass-secret
+          value: ""
+        - name: dns-namespace
+          value: "kube-system"
+        - name: dns-port
+          value: "53"
+      workspaces:
+        - name: target-kubeconfig
+          workspace: tests-workspace
 
     - name: create-dummy-helm-chart
       runAfter:
@@ -109,7 +94,7 @@ spec:
               appVersion: "1.0"
               EOF
 
-              # Create minimal Deployment template
+              # Create the Deployment and its namespaced ConfigMap access
               cat > "${REPO_DIR}/chart/templates/deployment.yaml" <<'EOF'
               apiVersion: apps/v1
               kind: Deployment
@@ -125,11 +110,18 @@ spec:
                     labels:
                       app: {{ .Values.serviceName }}
                   spec:
+                    serviceAccountName: {{ .Values.serviceName }}-reader
                     containers:
                     - name: mcp-server
                       image: {{ .Values.image.repository }}:{{ .Values.image.ref }}
+                      env:
+                      - name: WINDOW
+                        value: 10:30
                       ports:
                       - containerPort: {{ .Values.servicePort }}
+                      readinessProbe:
+                        tcpSocket:
+                          port: {{ .Values.servicePort }}
                       resources:
                         requests:
                           memory: "32Mi"
@@ -137,6 +129,41 @@ spec:
                         limits:
                           memory: "64Mi"
                           cpu: "100m"
+              ---
+              apiVersion: v1
+              kind: ConfigMap
+              metadata:
+                name: {{ .Values.serviceName }}-settings
+              data:
+                WINDOW: 10:30
+              ---
+              apiVersion: v1
+              kind: ServiceAccount
+              metadata:
+                name: {{ .Values.serviceName }}-reader
+              ---
+              apiVersion: rbac.authorization.k8s.io/v1
+              kind: Role
+              metadata:
+                name: {{ .Values.serviceName }}-reader
+              rules:
+                - apiGroups: [""]
+                  resources: ["configmaps"]
+                  resourceNames: ["{{ .Values.serviceName }}-settings"]
+                  verbs: ["get"]
+              ---
+              apiVersion: rbac.authorization.k8s.io/v1
+              kind: RoleBinding
+              metadata:
+                name: {{ .Values.serviceName }}-reader
+              roleRef:
+                apiGroup: rbac.authorization.k8s.io
+                kind: Role
+                name: {{ .Values.serviceName }}-reader
+              subjects:
+                - kind: ServiceAccount
+                  name: {{ .Values.serviceName }}-reader
+                  namespace: {{ .Release.Namespace }}
               EOF
 
               # Create Service template
@@ -159,7 +186,7 @@ spec:
               serviceName: test-mcp-server
               servicePort: 8080
               image:
-                repository: registry.access.redhat.com/ubi9/ubi-minimal
+                repository: registry.access.redhat.com/ubi9/httpd-24
                 ref: latest
               EOF
 
@@ -181,7 +208,7 @@ spec:
         - name: namespace-name
           value: $(tasks.create-test-namespace.results.namespace-name)
         - name: component-image
-          value: "registry.access.redhat.com/ubi9/ubi-minimal:latest"
+          value: "registry.access.redhat.com/ubi9/httpd-24:latest"
         - name: repo-subdir
           value: "mcp-server-repo"
         - name: service-name
@@ -231,22 +258,35 @@ spec:
               echo "MCP URL: ${MCP_URL}"
               echo "Release name: ${RELEASE_NAME}"
 
-              if ! kubectl get deployment test-mcp-server -n "${NAMESPACE}"; then
-                echo "FAIL: Deployment was not created"
+              MCP_ROLE=$(kubectl get deployment test-mcp-server -n "${NAMESPACE}" \
+                -o jsonpath='{.spec.template.metadata.labels.abevalflow/role}')
+              if [ "$MCP_ROLE" != mcp ]; then
+                echo "FAIL: Deployment Pod template missing the mcp network role"
                 exit 1
               fi
+              ENV_WINDOW=$(kubectl get deployment test-mcp-server -n "$NAMESPACE" \
+                -o 'jsonpath={.spec.template.spec.containers[0].env[?(@.name=="WINDOW")].value}')
+              CONFIG_WINDOW=$(kubectl get configmap test-mcp-server-settings -n "$NAMESPACE" -o 'jsonpath={.data.WINDOW}')
+              if [[ "$ENV_WINDOW" != "10:30" || "$CONFIG_WINDOW" != "10:30" ]]; then
+                echo "FAIL: Helm guard changed a rendered value"
+                exit 1
+              fi
+              kubectl get role/test-mcp-server-reader rolebinding/test-mcp-server-reader -n "$NAMESPACE"
 
-              if ! kubectl get service test-mcp-server -n "${NAMESPACE}"; then
-                echo "FAIL: Service was not created"
-                exit 1
-              fi
+              kubectl get networkpolicy mcp-eval-default-deny -n "$NAMESPACE"
+              kubectl wait -n "$NAMESPACE" --for=condition=Available --timeout=120s deployment/test-mcp-server
+              MCP_IP=$(kubectl get service test-mcp-server -n "$NAMESPACE" -o jsonpath='{.spec.clusterIP}')
+              kubectl run check-mcp -n "$NAMESPACE" --labels=abevalflow/role=conformance --restart=Never \
+                --image=registry.access.redhat.com/ubi9/python-312:latest --command -- \
+                python3 -c 'import socket, sys; socket.create_connection((sys.argv[1], 8080), timeout=10).close()' "$MCP_IP"
+              kubectl wait -n "$NAMESPACE" --for=jsonpath='{.status.phase}'=Succeeded --timeout=120s pod/check-mcp
 
               if ! kubectl get secret nonexistent-pull-secret -n "${NAMESPACE}"; then
                 echo "FAIL: Secret was not copied to ephemeral namespace"
                 exit 1
               fi
 
-              echo "Helm deployment and secrets created successfully"
+              echo "Helm deployment is ready and reachable by the evaluator under default deny"
 
     - name: add-unsafe-policy
       runAfter: [verify-deployment]
@@ -286,7 +326,7 @@ spec:
         - name: namespace-name
           value: $(tasks.create-test-namespace.results.namespace-name)
         - name: component-image
-          value: "registry.access.redhat.com/ubi9/ubi-minimal:latest"
+          value: "registry.access.redhat.com/ubi9/httpd-24:latest"
         - name: repo-subdir
           value: "mcp-server-repo"
         - name: service-name

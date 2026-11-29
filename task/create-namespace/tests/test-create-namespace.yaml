@@ -55,6 +55,7 @@ spec:
           - name: backend-ip
           - name: dns-namespace
           - name: dns-port
+          - name: dns-service-port
         steps:
           - name: create-listeners
             image: bitnami/kubectl:latest
@@ -73,21 +74,37 @@ spec:
               from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
               from threading import Thread
               from time import sleep
-              for port in (8080, 8081, 8082, 8083):
+              for port in (8080, 8081, 8082, 8083, 8084):
                   server = ThreadingHTTPServer(("0.0.0.0", port), SimpleHTTPRequestHandler)
                   Thread(target=server.serve_forever, daemon=True).start()
               sleep(900)
               '
               kubectl wait -n "$TEST_NAMESPACE" --for=condition=Ready "pod/$FIXTURE" --timeout=180s
-              kubectl get pod "$FIXTURE" -n "$TEST_NAMESPACE" -o jsonpath='{.status.podIP}' \
-                > "$(results.backend-ip.path)"
+              BACKEND_IP=$(kubectl get pod "$FIXTURE" -n "$TEST_NAMESPACE" -o jsonpath='{.status.podIP}')
+              printf '%s' "$BACKEND_IP" > "$(results.backend-ip.path)"
+              kubectl create secret generic "$FIXTURE" -n "$TEST_NAMESPACE" \
+                --from-literal=backend-endpoints="$BACKEND_IP:8080" \
+                --from-literal=openapi-endpoints="$BACKEND_IP:8083"
+              kubectl create secret generic "$FIXTURE-llm" -n "$TEST_NAMESPACE" \
+                --from-literal=egress-endpoints="$BACKEND_IP:8081"
+              kubectl create secret generic "$FIXTURE-compass" -n "$TEST_NAMESPACE" \
+                --from-literal=egress-endpoints="$BACKEND_IP:8082"
               if kubectl get service dns-default -n openshift-dns >/dev/null 2>&1; then
-                printf openshift-dns > "$(results.dns-namespace.path)"
-                printf 5353 > "$(results.dns-port.path)"
+                DNS_NAMESPACE=openshift-dns
+                DNS_SERVICE=dns-default
+                DNS_PORT=5353
               else
-                printf kube-system > "$(results.dns-namespace.path)"
-                printf 53 > "$(results.dns-port.path)"
+                DNS_NAMESPACE=kube-system
+                DNS_SERVICE=kube-dns
+                DNS_PORT=53
               fi
+              # The policy uses the endpoint port. The TCP probe connects to the Service port.
+              DNS_SERVICE_PORT=$(kubectl get service "$DNS_SERVICE" -n "$DNS_NAMESPACE" \
+                -o 'jsonpath={.spec.ports[?(@.name=="dns-tcp")].port}')
+              test -n "$DNS_SERVICE_PORT"
+              printf '%s' "$DNS_NAMESPACE" > "$(results.dns-namespace.path)"
+              printf '%s' "$DNS_PORT" > "$(results.dns-port.path)"
+              printf '%s' "$DNS_SERVICE_PORT" > "$(results.dns-service-port.path)"
 
     - name: run-create-namespace
       runAfter:
@@ -96,17 +113,20 @@ spec:
         name: create-namespace
       params:
         - name: pipeline-run-id
-          value: "test-$(context.pipelineRun.uid)"
+          # The 40-character cutoff lands on a UUID hyphen.
+          value: "networking-test-$(context.pipelineRun.uid)"
         - name: pipeline-sa-name
           value: "appstudio-pipeline"
         - name: pipeline-sa-namespace
           value: "$(context.pipelineRun.namespace)"
-        - name: backend-endpoints
-          value: "$(tasks.setup-network-fixture.results.backend-ip):8080"
-        - name: llm-endpoints
-          value: "$(tasks.setup-network-fixture.results.backend-ip):8081"
-        - name: compass-endpoints
-          value: "$(tasks.setup-network-fixture.results.backend-ip):8082"
+        - name: endpoints-secret
+          value: network-fixture-$(context.pipelineRun.uid)
+        - name: llm-agent-secret
+          value: network-fixture-$(context.pipelineRun.uid)-llm
+        - name: compass-secret
+          value: network-fixture-$(context.pipelineRun.uid)-compass
+        - name: secrets-namespace
+          value: $(context.pipelineRun.namespace)
         - name: dns-namespace
           value: "$(tasks.setup-network-fixture.results.dns-namespace)"
         - name: dns-port
@@ -123,11 +143,15 @@ spec:
           value: $(tasks.run-create-namespace.results.namespace-name)
         - name: backend-ip
           value: $(tasks.setup-network-fixture.results.backend-ip)
+        - name: dns-service-port
+          value: $(tasks.setup-network-fixture.results.dns-service-port)
       taskSpec:
         params:
           - name: namespace-name
             type: string
           - name: backend-ip
+            type: string
+          - name: dns-service-port
             type: string
         steps:
           - name: check-namespace
@@ -169,6 +193,8 @@ spec:
                 value: $(params.namespace-name)
               - name: BACKEND_IP
                 value: $(params.backend-ip)
+              - name: DNS_SERVICE_PORT
+                value: $(params.dns-service-port)
               - name: TEST_NAMESPACE
                 value: $(context.pipelineRun.namespace)
               - name: FIXTURE
@@ -178,7 +204,8 @@ spec:
               set -euo pipefail
               kubectl get networkpolicy -n "$NAMESPACE_NAME"
               kubectl run mcp -n "$NAMESPACE_NAME" \
-                --image=registry.access.redhat.com/ubi9/python-312:latest --restart=Never --command -- \
+                --image=registry.access.redhat.com/ubi9/python-312:latest \
+                --labels=abevalflow/role=mcp --restart=Never --command -- \
                 python3 -u -c '
               from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
               from threading import Thread
@@ -188,9 +215,9 @@ spec:
                   Thread(target=server.serve_forever, daemon=True).start()
               sleep(900)
               '
-              for ROLE in behavioral conformance publisher outsider; do
+              for ROLE in behavioral conformance publisher outsider unlabeled; do
                 LABELS=()
-                if [ "$ROLE" != outsider ]; then
+                if [ "$ROLE" != unlabeled ]; then
                   LABELS=(--labels="abevalflow/role=$ROLE")
                 fi
                 kubectl run "$ROLE" -n "$NAMESPACE_NAME" "${LABELS[@]}" \
@@ -205,7 +232,7 @@ spec:
               # undeclared port. Blocked requests cannot pass due to a dead server.
               kubectl exec -i -n "$TEST_NAMESPACE" "$FIXTURE" -- python3 - "$BACKEND_IP" <<'PY'
               import socket, sys, time
-              for port in (8080, 8081, 8082, 8083):
+              for port in (8080, 8081, 8082, 8083, 8084):
                   for attempt in range(20):
                       try:
                           with socket.create_connection((sys.argv[1], port), timeout=2):
@@ -216,7 +243,7 @@ spec:
                           time.sleep(1)
               PY
 
-              for ROLE in mcp behavioral conformance publisher outsider cross-namespace; do
+              for ROLE in mcp behavioral conformance publisher outsider unlabeled cross-namespace; do
                 POD="$ROLE"
                 SOURCE_NAMESPACE="$NAMESPACE_NAME"
                 if [ "$ROLE" = cross-namespace ]; then
@@ -224,29 +251,41 @@ spec:
                   SOURCE_NAMESPACE="$TEST_NAMESPACE"
                 fi
                 kubectl exec -i -n "$SOURCE_NAMESPACE" "$POD" -- \
-                  python3 - "$BACKEND_IP" "$MCP_IP" "$ROLE" "mcp.$NAMESPACE_NAME.svc.cluster.local" <<'PY'
-              import socket, sys
-              backend, mcp, role, mcp_dns = sys.argv[1:]
+                  python3 - "$BACKEND_IP" "$MCP_IP" "$ROLE" "mcp.$NAMESPACE_NAME.svc.cluster.local" "$DNS_SERVICE_PORT" <<'PY'
+              import socket, sys, time
+              backend, mcp, role, mcp_dns, dns_service_port = sys.argv[1:]
+
+              def check_connection(host, port, allowed):
+                  attempts = 5 if allowed else 1
+                  timeout = 2 if allowed else 5
+                  for attempt in range(attempts):
+                      try:
+                          with socket.create_connection((host, port), timeout=timeout):
+                              connected = True
+                          break
+                      except OSError:
+                          connected = False
+                          if attempt < attempts - 1:
+                              time.sleep(1)
+                  assert connected == allowed, f"{role}: {host}:{port}, expected allowed={allowed}"
+                  print(f"PASS {role}: {host}:{port}, allowed={allowed}", flush=True)
+
               checks = {
                   "mcp": [(backend, 8080, True), (backend, 8081, False),
-                          (backend, 8082, False), (backend, 8083, False)],
+                          (backend, 8082, False), (backend, 8083, False), (backend, 8084, False)],
                   "behavioral": [(mcp, 8080, True), (backend, 8081, True),
                                  (backend, 8080, False), (backend, 8082, False), (mcp, 8081, False)],
-                  "conformance": [(mcp, 8080, True), (backend, 8082, True), (backend, 8081, False)],
+                  "conformance": [(mcp, 8080, True), (backend, 8082, True), (backend, 8083, True),
+                                  (backend, 8081, False), (backend, 8084, False)],
                   "publisher": [(backend, 8082, True), (mcp, 8080, False), (backend, 8081, False)],
-                  "outsider": [(mcp, 8080, False)],
+                  "outsider": [(mcp, 8080, False), (backend, 8080, False)],
+                  "unlabeled": [(backend, 8080, False)],
                   "cross-namespace": [(mcp, 8080, False)],
               }
               if role in ("behavioral", "conformance"):
                   checks[role].append((mcp_dns, 8080, True))
               for host, port, allowed in checks[role]:
-                  try:
-                      with socket.create_connection((host, port), timeout=2):
-                          connected = True
-                  except OSError:
-                      connected = False
-                  assert connected == allowed, f"{role}: {host}:{port}, expected allowed={allowed}"
-                  print(f"PASS {role}: {host}:{port}, allowed={allowed}", flush=True)
+                  check_connection(host, port, allowed)
 
               if role == "mcp":
                   # Exercise normal DNS resolution and TCP reachability without
@@ -254,8 +293,7 @@ spec:
                   socket.getaddrinfo("kubernetes.default.svc.cluster.local", 443)
                   with open("/etc/resolv.conf") as resolv:
                       resolver = next(line.split()[1] for line in resolv if line.startswith("nameserver "))
-                  with socket.create_connection((resolver, 53), timeout=5):
-                      pass
+                  check_connection(resolver, int(dns_service_port), True)
                   print("PASS DNS resolution and TCP resolver access", flush=True)
               PY
               done
@@ -273,7 +311,8 @@ spec:
             script: |
               #!/bin/bash
               set -euo pipefail
-              kubectl delete pod "$FIXTURE" -n "$TEST_NAMESPACE" --ignore-not-found --wait=false
+              kubectl delete -n "$TEST_NAMESPACE" --ignore-not-found --wait=false \
+                "pod/$FIXTURE" "secret/$FIXTURE" "secret/$FIXTURE-llm" "secret/$FIXTURE-compass"
     - name: cleanup-namespace
       params:
         - name: namespace-name

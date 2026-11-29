@@ -14,8 +14,10 @@ spec:
     Credentials are mounted from OCP Secrets, never committed to git.
     The deployed service is accessible at <service-name>:<service-port>
     within the namespace. Helm hooks and CRD installation are disabled.
-    Charts cannot install NetworkPolicies or role bindings, or claim the
-    reserved abevalflow/role label used by trusted evaluation Jobs.
+    Charts cannot enable host networking or install NetworkPolicies or cluster-wide
+    roles and bindings. Chart Roles can grant approved reads to chart ServiceAccounts
+    within the evaluation namespace. The Task assigns the reserved abevalflow/role=mcp
+    label to chart Pods.
   params:
     - name: namespace-name
       type: string
@@ -27,8 +29,8 @@ spec:
       type: string
       default: "quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1"
       description: >-
-        MCP eval image with Helm, tar, and pipeline tooling baked in.
-        Used for the Helm deployment step.
+        MCP eval image with Helm, tar, pipeline tooling, and the executable
+        Helm guard at /opt/deploy_mcp/scripts/policy_guard.py.
     - name: repo-subdir
       type: string
       default: "."
@@ -182,6 +184,8 @@ spec:
           value: $(params.image-pull-secret)
         - name: IMAGE_PULL_SECRET_HELM_KEY
           value: $(params.image-pull-secret-helm-key)
+        - name: CREDENTIALS_SECRETS
+          value: $(params.credentials-secrets)
       script: |
         #!/usr/bin/env bash
         set -euo pipefail
@@ -229,39 +233,15 @@ spec:
 
         # Validate the manifests Helm will actually install, including Lists.
         # Hooks bypass Helm 3 post-renderers, so disable them and CRD installation.
-        command -v python3 >/dev/null && python3 -c 'import yaml' 2>/dev/null \
-          || { echo "ERROR: deploy image needs python3 + PyYAML for the policy guard" >&2; exit 1; }
-        POLICY_GUARD=$(mktemp)
-        trap 'rm -f "$POLICY_GUARD"' EXIT
-        cat > "$POLICY_GUARD" <<'PY'
-        #!/usr/bin/env python3
-        import sys
-        import yaml
-
-        manifest = sys.stdin.read()
-        forbidden = {"NetworkPolicy", "RoleBinding", "ClusterRoleBinding"}
-
-        def validate(value):
-            if isinstance(value, dict):
-                if value.get("kind") in forbidden:
-                    raise ValueError("chart must not manage NetworkPolicies or role bindings")
-                metadata = value.get("metadata") or {}
-                if isinstance(metadata, dict) and "abevalflow/role" in (metadata.get("labels") or {}):
-                    raise ValueError("chart must not set the reserved abevalflow/role label")
-                for child in value.values():
-                    validate(child)
-            elif isinstance(value, list):
-                for child in value:
-                    validate(child)
-
-        try:
-            for document in yaml.safe_load_all(manifest):
-                validate(document)
-        except (ValueError, yaml.YAMLError) as error:
-            sys.exit(f"Unsafe MCP chart: {error}")
-        sys.stdout.write(manifest)
-        PY
-        chmod 700 "$POLICY_GUARD"
+        if ! python3 -c 'import yaml' 2>/dev/null; then
+          echo "ERROR: deploy image needs python3 + PyYAML for the policy guard" >&2
+          exit 1
+        fi
+        POLICY_GUARD="/opt/deploy_mcp/scripts/policy_guard.py"
+        if [ ! -x "$POLICY_GUARD" ]; then
+          echo "ERROR: deploy image needs an executable policy guard at $POLICY_GUARD" >&2
+          exit 1
+        fi
 
         echo "Deploying Helm release: $RELEASE_NAME"
         helm upgrade --install "$RELEASE_NAME" "$HELM_CHART" \

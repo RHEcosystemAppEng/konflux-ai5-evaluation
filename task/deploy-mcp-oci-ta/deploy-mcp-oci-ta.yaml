@@ -12,7 +12,12 @@ spec:
     fetch-mcp-repo task. The Helm chart and values-test.yaml must exist at
     standardized locations in the repository. Credentials are mounted from
     OCP Secrets, never committed to git. The deployed service is accessible
-    at <service-name>:<service-port> within the namespace.
+    at <service-name>:<service-port> within the namespace. Helm hooks and
+    CRD installation are disabled. Charts cannot enable host networking or
+    install NetworkPolicies or cluster-wide roles and bindings. Chart Roles
+    can grant approved reads to chart ServiceAccounts within the evaluation
+    namespace. The Task assigns the reserved abevalflow/role=mcp label to
+    chart Pods.
   params:
     - name: SOURCE_ARTIFACT
       description: The Trusted Artifact URI pointing to the artifact with
@@ -50,8 +55,8 @@ spec:
       type: string
       default: image.ref
     - name: mcp-eval-image
-      description: MCP eval image with Helm, tar, and pipeline tooling baked
-        in. Used for the Helm deployment step.
+      description: MCP eval image with Helm, tar, pipeline tooling, and the
+        executable Helm guard at /opt/deploy_mcp/scripts/policy_guard.py.
       type: string
       default: quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1
     - name: namespace-name
@@ -190,6 +195,8 @@ spec:
           value: $(params.image-pull-secret)
         - name: IMAGE_PULL_SECRET_HELM_KEY
           value: $(params.image-pull-secret-helm-key)
+        - name: CREDENTIALS_SECRETS
+          value: $(params.credentials-secrets)
       script: |
         #!/usr/bin/env bash
         set -euo pipefail
@@ -235,11 +242,26 @@ spec:
         echo "Image override: repo=${IMAGE_REPO} ref=${IMAGE_REF}"
         echo "Image pull secret: ${IMAGE_PULL_SECRET}"
 
+        # Validate the manifests Helm will actually install, including Lists.
+        # Hooks bypass Helm 3 post-renderers, so disable them and CRD installation.
+        if ! python3 -c 'import yaml' 2>/dev/null; then
+          echo "ERROR: deploy image needs python3 + PyYAML for the policy guard" >&2
+          exit 1
+        fi
+        POLICY_GUARD="/opt/deploy_mcp/scripts/policy_guard.py"
+        if [ ! -x "$POLICY_GUARD" ]; then
+          echo "ERROR: deploy image needs an executable policy guard at $POLICY_GUARD" >&2
+          exit 1
+        fi
+
         echo "Deploying Helm release: $RELEASE_NAME"
         helm upgrade --install "$RELEASE_NAME" "$HELM_CHART" \
           --namespace "$NAMESPACE" \
           --values "$VALUES_FILE" \
           "${HELM_SETS[@]}" \
+          --post-renderer "$POLICY_GUARD" \
+          --no-hooks \
+          --skip-crds \
           --wait=false
 
         echo "Helm release deployed"
