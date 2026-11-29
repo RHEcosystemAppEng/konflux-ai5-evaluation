@@ -50,6 +50,9 @@ spec:
       args:
         - use
         - $(params.SOURCE_ARTIFACT)=/var/workdir/source
+      volumeMounts:
+        - mountPath: /var/workdir
+          name: workdir
     - name: scan
       image: $(params.mcp-eval-image)
       imagePullPolicy: Always

@@ -97,6 +97,9 @@ spec:
       args:
         - use
         - $(params.SOURCE_ARTIFACT)=/var/workdir/source
+      volumeMounts:
+        - mountPath: /var/workdir
+          name: workdir
     - name: fetch-secrets
       image: registry.redhat.io/openshift4/ose-cli:latest
       volumeMounts:
