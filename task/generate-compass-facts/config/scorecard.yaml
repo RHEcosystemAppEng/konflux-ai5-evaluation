@@ -32,12 +32,6 @@ phases:
       rate-limiting:
         name: Rate Limiting
         fact_ref: "abevalflow:default/mcp_rate_limiting"
-      response-size-limit:
-        name: Response Size Limit
-        fact_ref: "abevalflow:default/mcp_response_size_limit"
-      mandatory-timeouts:
-        name: Mandatory Timeouts
-        fact_ref: "abevalflow:default/mcp_mandatory_timeouts"
       openapi-conformance:
         name: OpenAPI Conformance
         fact_ref: "abevalflow:default/mcp_openapi_conformance"
