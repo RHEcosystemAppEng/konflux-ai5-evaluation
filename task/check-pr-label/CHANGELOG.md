@@ -15,3 +15,4 @@
 - Select only the most recently created associated PR/MR during commit lookup and warn when multiple candidates exist.
 - Apply the optional status filter after selecting the PR/MR.
 - Fail without writing a result when credentials are missing, lookup or response validation fails, or no associated PR/MR exists.
+- Apply the optional status filter before selecting the newest associated PR/MR during commit lookup. Return `false` when none match the requested status.
