@@ -41,13 +41,30 @@ spec:
     - name: database-secret
       type: string
       description: Secret with database-url and optional database-tls-route-host.
+    - name: ca-bundle-configmap
+      type: string
+      default: trusted-ca-bundle
+      description: Optional Konflux ConfigMap containing ca-bundle.crt for the DB Route.
+    - name: insecure-ssl
+      type: string
+      default: 'false'
+      description: Skip certificate and hostname verification for the DB Route.
   workspaces:
-    - name: source
+    - name: reports
       description: Workspace containing the phase summaries.
+  volumes:
+    - name: trusted-ca
+      configMap:
+        name: $(params.ca-bundle-configmap)
+        optional: true
   steps:
     - name: store
       image: $(params.mcp-eval-image)
       imagePullPolicy: Always
+      volumeMounts:
+        - name: trusted-ca
+          mountPath: /var/trusted-ca
+          readOnly: true
       env:
         - name: DATABASE_URL
           valueFrom:
@@ -60,6 +77,8 @@ spec:
               name: $(params.database-secret)
               key: database-tls-route-host
               optional: true
+        - name: DB_INSECURE_SSL
+          value: $(params.insecure-ssl)
         - name: SUMMARY_DIR
           value: $(params.summary-dir)
         - name: FACTS_DIR
@@ -91,21 +110,29 @@ spec:
             name=sys.argv[1],
             _request_timeout=30,
         )
-        print(run["status"]["startTime"])
+        started_at = (run.get("status") or {}).get("startTime")
+        if not started_at:
+            raise SystemExit(f"PipelineRun {sys.argv[2]}/{sys.argv[1]} has no status.startTime")
+        print(started_at)
         PY
         )
 
         if [ -n "${DB_TLS_ROUTE_HOST:-}" ]; then
           python3 - "$DB_TLS_ROUTE_HOST" <<'PY' &
+        import os
         import socket
         import ssl
         import sys
         import threading
 
         route_host = sys.argv[1]
-        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-        context.check_hostname = False
-        context.verify_mode = ssl.CERT_NONE
+        context = ssl.create_default_context()
+        ca_bundle = "/var/trusted-ca/ca-bundle.crt"
+        if os.environ.get("DB_INSECURE_SSL") == "true":
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+        elif os.path.isfile(ca_bundle):
+            context.load_verify_locations(cafile=ca_bundle)
 
         def relay(source, destination):
             try:
@@ -144,16 +171,20 @@ spec:
             connection, _ = listener.accept()
             threading.Thread(target=handle, args=(connection,), daemon=True).start()
         PY
-          for _ in $(seq 1 20); do
+          for attempt in $(seq 1 20); do
             python3 -c "import socket; socket.create_connection(('127.0.0.1', 5432), 1).close()" \
               2>/dev/null && break
+            if [ "$attempt" -eq 20 ]; then
+              echo "DB TLS tunnel did not start on 127.0.0.1:5432" >&2
+              exit 1
+            fi
             sleep 0.5
           done
         fi
 
         python3 /opt/publish_to_db/scripts/store_mcp_results.py \
-          --report-dir "$(workspaces.source.path)/$SUMMARY_DIR" \
-          --facts-dir "$(workspaces.source.path)/$FACTS_DIR" \
+          --report-dir "$(workspaces.reports.path)/$SUMMARY_DIR" \
+          --facts-dir "$(workspaces.reports.path)/$FACTS_DIR" \
           --scorecard-config "/opt/generate_compass_facts/$SCORECARD_CONFIG" \
           --component-name "$COMPONENT_NAME" \
           --git-url "$GIT_URL" \

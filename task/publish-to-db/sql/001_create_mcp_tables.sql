@@ -11,13 +11,15 @@ CREATE TABLE public.mcp_evaluations (
     component_id uuid NOT NULL REFERENCES public.mcp_components(id),
     run_id text NOT NULL UNIQUE,
     commit_sha text NOT NULL,
-    status text NOT NULL,
+    status text NOT NULL CHECK (status IN ('pass', 'fail', 'incomplete')),
     entity_ref text,
     started_at timestamptz NOT NULL,
     stored_at timestamptz NOT NULL DEFAULT now()
 );
 
 CREATE INDEX mcp_evaluations_entity_ref_idx ON public.mcp_evaluations (entity_ref);
+CREATE INDEX mcp_evaluations_latest_idx
+    ON public.mcp_evaluations (component_id, started_at DESC, run_id DESC);
 
 CREATE TABLE public.mcp_phase_results (
     id uuid PRIMARY KEY,
