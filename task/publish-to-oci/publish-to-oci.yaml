@@ -1,0 +1,130 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: publish-to-oci
+  annotations:
+    tekton.dev/tags: konflux
+  labels:
+    app.kubernetes.io/version: 0.1.0
+spec:
+  description: >-
+    Package curated MCP evaluation evidence (Compass facts, evaluation
+    summaries, and a self-describing manifest) from the shared mcp-eval
+    workspace and attach it to the built component image as an OCI referrer
+    using Konflux registry credentials. Raw collected results and job
+    specifications stay workspace-local.
+  params:
+    - name: image-url
+      type: string
+      description: Built component image repository for evidence attachment.
+    - name: image-digest
+      type: string
+      description: Built component image digest for evidence attachment.
+    - name: revision
+      type: string
+      description: Evaluated source commit SHA recorded in the evidence manifest.
+    - name: artifact-type
+      type: string
+      default: application/vnd.agentic-eval.mcp-reports.v1
+      description: OCI referrer artifact type for the evidence package.
+  workspaces:
+    - name: reports
+      description: Shared mcp-eval workspace containing facts/ and reports/.
+  results:
+    - name: report-referrer
+      type: object
+      description: Evidence OCI referrer {uri,digest} attached to the built image.
+      properties:
+        uri: {}
+        digest: {}
+    - name: evidence-manifest
+      description: Workspace-relative path to the generated summary.json manifest.
+  steps:
+    - name: build-manifest
+      image: registry.access.redhat.com/ubi9/python-311:latest
+      command: [bash, -c]
+      args:
+        - |
+          set -euo pipefail
+          WS="$(workspaces.reports.path)"
+          printf '%s' "summary.json" > "$(results.evidence-manifest.path)"
+          test -d "$WS/facts"
+          test -d "$WS/reports"
+          python3 - "$WS" <<'PYEOF'
+          import json, os, sys
+
+          ws = sys.argv[1]
+
+          def inventory(rel_dir):
+              # List each evidence file with its verdict so consumers get
+              # an overview of the tarball contents and outcomes without
+              # opening every file. Absent or non-conforming keys are
+              # simply omitted, never a hard failure: the manifest
+              # inventories whatever the eval chain wrote.
+              entries = []
+              base = os.path.join(ws, rel_dir)
+              for root, _dirs, files in sorted(os.walk(base)):
+                  for name in sorted(files):
+                      path = os.path.join(root, name)
+                      rel = os.path.relpath(path, ws)
+                      entry = {"path": rel}
+                      try:
+                          with open(path) as f:
+                              data = json.load(f)
+                          if "passed" in data:
+                              entry["passed"] = bool(data["passed"])
+                          if "phase" in data:
+                              entry["phase"] = data["phase"]
+                          facts = data.get("facts") or []
+                          if facts and "passed" in facts[0].get("data", {}):
+                              entry["passed"] = bool(facts[0]["data"]["passed"])
+                      except (OSError, ValueError):
+                          pass
+                      entries.append(entry)
+              return entries
+
+          manifest = {
+              "image": os.environ["IMAGE_URL"],
+              "digest": os.environ["IMAGE_DIGEST"],
+              "revision": os.environ["REVISION"],
+              "reports": inventory("reports"),
+              "facts": inventory("facts"),
+          }
+          with open(os.path.join(ws, "summary.json"), "w") as f:
+              json.dump(manifest, f, indent=2, sort_keys=True)
+              f.write("\n")
+          PYEOF
+
+          cd "$WS"
+          tar -czf reports.tar.gz facts/ reports/ summary.json
+      env:
+        - name: IMAGE_URL
+          value: $(params.image-url)
+        - name: IMAGE_DIGEST
+          value: $(params.image-digest)
+        - name: REVISION
+          value: $(params.revision)
+    - name: attach-evidence
+      image: quay.io/konflux-ci/task-runner:3.3.0@sha256:0428af436f6942544009e38ef452a6b747e9ec79ab22fd402a3d59585984cf81
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        WS="$(workspaces.reports.path)"
+        test -s "$WS/reports.tar.gz"
+        select-oci-auth "$IMAGE_URL" > "$HOME/auth.json"
+        cd "$WS"
+        ATTACH_OUTPUT=$(retry oras attach --no-tty --registry-config "$HOME/auth.json" \
+          --artifact-type "$ARTIFACT_TYPE" \
+          "${IMAGE_URL}@${IMAGE_DIGEST}" \
+          "reports.tar.gz:application/gzip" 2>&1) || { echo "$ATTACH_OUTPUT"; exit 1; }
+        echo "$ATTACH_OUTPUT"
+        ATTACH_DIGEST=$(printf '%s\n' "$ATTACH_OUTPUT" | sed -n 's/^Digest: //p' | tail -n 1)
+        [[ "$ATTACH_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+        printf '{"uri":"%s","digest":"%s"}' "$IMAGE_URL" "$ATTACH_DIGEST" > "$(results.report-referrer.path)"
+      env:
+        - name: IMAGE_URL
+          value: $(params.image-url)
+        - name: IMAGE_DIGEST
+          value: $(params.image-digest)
+        - name: ARTIFACT_TYPE
+          value: $(params.artifact-type)

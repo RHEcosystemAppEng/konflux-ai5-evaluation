@@ -38,8 +38,15 @@
 #   writing evaluation output consumed by downstream tasks (e.g.
 #   generate-compass-facts). This workspace carries generated reports, not
 #   source-code build artifacts, so a second OCI-TA nesting is not needed.
+# - task/publish-to-oci/publish-to-oci.yaml: the
+#   terminal task of the MCP evaluation pipeline. Its `reports` workspace is
+#   the shared mcp-eval workspace holding generated facts and evaluation
+#   summaries produced earlier in the same pipeline run; the task only reads
+#   it to package evidence into an OCI referrer. No source-code build
+#   artifact is passed between pipeline Tasks through this workspace.
 paths:
   - task/aeh-skill-eval/aeh-skill-eval.yaml
+  - task/publish-to-oci/publish-to-oci.yaml
   - task/create-namespace/create-namespace.yaml
   - task/generate-compass-facts/generate-compass-facts.yaml
   - task/mcp-behavioral-eval/mcp-behavioral-eval.yaml
