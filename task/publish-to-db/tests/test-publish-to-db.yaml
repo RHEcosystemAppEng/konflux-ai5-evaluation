@@ -1,0 +1,135 @@
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: test-publish-to-db
+spec:
+  workspaces:
+    - name: tests-workspace
+  tasks:
+    - name: setup-test-data
+      taskSpec:
+        workspaces:
+          - name: reports
+        volumes:
+          - name: test-assets
+            configMap:
+              name: publish-to-db-test-assets
+        steps:
+          - name: test-and-create-fixtures
+            image: &mcp-image quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1@sha256:8dcbaab9ac1c5f130e862be3cf4b2080ea40252428dfcc064e0fcd105db57558
+            securityContext:
+              runAsUser: 0
+            volumeMounts:
+              - name: test-assets
+                mountPath: /mnt/test-assets
+                readOnly: true
+            env:
+              - name: REPORTS_PATH
+                value: $(workspaces.reports.path)
+            script: |
+              #!/usr/bin/env bash
+              set -euo pipefail
+              python3 -m pip install --no-cache-dir --target "$REPORTS_PATH/.test-deps" \
+                "psycopg[binary]==$(cat /mnt/test-assets/psycopg-version)"
+              PYTHONPATH="/mnt/test-assets:${PYTHONPATH:-}" \
+                python3 -m unittest discover -s /mnt/test-assets -p test_store_mcp_results.py -v
+              mkdir -p "$REPORTS_PATH/reports" "$REPORTS_PATH/facts"
+              cat > "$REPORTS_PATH/reports/static-eval-summary.json" <<'JSON'
+              {"phase":"static-eval","passed":true,"checks":[{"check":"mcp-secrets","passed":true,"score":1}]}
+              JSON
+              cat > "$REPORTS_PATH/reports/conformance-eval-summary.json" <<'JSON'
+              {"phase":"conformance-eval","passed":false,"checks":[
+                {"check":"http-support","status":"pass","passed":true,"score":1},
+                {"check":"tool-annotations","status":"not_evaluated","passed":false,"score":0}
+              ]}
+              JSON
+              cat > "$REPORTS_PATH/facts/http-support.json" <<'JSON'
+              {"facts":[{
+                "entityRef":"mcpserver:ai5-marketplace/test-mcp",
+                "factRef":"abevalflow:default/mcp_http_support",
+                "data":{"passed":true}
+              }]}
+              JSON
+      workspaces:
+        - name: reports
+          workspace: tests-workspace
+
+    - name: publish
+      runAfter: [setup-test-data]
+      taskRef: &publisher
+        name: publish-to-db
+      params: &publish-params
+        - name: mcp-eval-image
+          value: *mcp-image
+        - name: component-name
+          value: test-mcp
+        - name: git-url
+          value: https://example.test/mcp
+        - name: commit-sha
+          value: deadbeef
+        - name: pipeline-run-id
+          value: $(context.pipelineRun.name)
+        - name: database-secret
+          value: publish-to-db-test
+      workspaces: &publish-workspace
+        - name: reports
+          workspace: tests-workspace
+
+    - name: publish-retry
+      runAfter: [publish]
+      taskRef: *publisher
+      params: *publish-params
+      workspaces: *publish-workspace
+
+    - name: verify-rows
+      runAfter: [publish-retry]
+      taskSpec:
+        steps:
+          - name: verify
+            image: docker.io/library/postgres:16.14-alpine
+            env:
+              - name: PGHOST
+                value: publish-to-db-test
+              - name: PGDATABASE
+                value: mcp_test
+              - name: PGUSER
+                value: postgres
+              - name: PGPASSWORD
+                valueFrom:
+                  secretKeyRef:
+                    name: publish-to-db-test
+                    key: postgres-password
+            script: |
+              #!/bin/sh
+              set -eu
+              psql -X -v ON_ERROR_STOP=1 <<'SQL'
+              DO $$
+              BEGIN
+                IF (SELECT count(*) FROM public.mcp_components) <> 1
+                   OR (SELECT count(*) FROM public.mcp_evaluations) <> 1
+                   OR (SELECT count(*) FROM public.mcp_phase_results) <> 2
+                   OR (SELECT count(*) FROM public.mcp_check_results) <> 3
+                THEN RAISE EXCEPTION 'Unexpected row counts after retry';
+                END IF;
+
+                IF NOT EXISTS (
+                  SELECT 1 FROM public.mcp_evaluations
+                  WHERE status = 'pass' AND entity_ref = 'mcpserver:ai5-marketplace/test-mcp'
+                ) THEN RAISE EXCEPTION 'Expected a passing evaluation with its Compass entity';
+                END IF;
+
+                IF NOT EXISTS (
+                  SELECT 1 FROM public.mcp_check_results
+                  WHERE check_id = 'http-support' AND fact_ref = 'abevalflow:default/mcp_http_support'
+                ) THEN RAISE EXCEPTION 'Missing Compass fact reference';
+                END IF;
+
+                IF NOT EXISTS (
+                  SELECT 1 FROM public.mcp_check_results
+                  WHERE check_id = 'tool-annotations' AND status = 'not_evaluated'
+                    AND passed IS NULL AND score IS NULL AND fact_ref IS NULL
+                ) THEN RAISE EXCEPTION 'Expected NULL fields for the unevaluated check';
+                END IF;
+              END
+              $$;
+              SQL

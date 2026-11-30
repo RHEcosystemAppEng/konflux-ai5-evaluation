@@ -1,0 +1,193 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: publish-to-db
+  labels:
+    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/name: abevalflow
+    app.kubernetes.io/component: konflux
+spec:
+  description: Store MCP phase summaries in the evaluation Postgres database.
+  params:
+    - name: mcp-eval-image
+      type: string
+      description: MCP evaluation image containing the database writer.
+    - name: summary-dir
+      type: string
+      default: reports
+      description: Workspace-relative directory containing phase summaries.
+    - name: facts-dir
+      type: string
+      default: facts
+      description: Workspace-relative directory containing generated Compass facts.
+    - name: scorecard-config
+      type: string
+      default: config/scorecard.yaml
+      description: >-
+        Scorecard path relative to the generate-compass-facts module. Use the
+        same value as the generate-compass-facts Task.
+    - name: component-name
+      type: string
+      description: MCP component name from the Konflux Snapshot.
+    - name: git-url
+      type: string
+      description: MCP component source repository URL.
+    - name: commit-sha
+      type: string
+      description: MCP component source commit SHA.
+    - name: pipeline-run-id
+      type: string
+      description: Name of the evaluation PipelineRun.
+    - name: database-secret
+      type: string
+      description: Secret with database-url and optional database-tls-route-host.
+    - name: ca-bundle-configmap
+      type: string
+      default: trusted-ca-bundle
+      description: Optional Konflux ConfigMap containing ca-bundle.crt for the DB Route.
+    - name: insecure-ssl
+      type: string
+      default: 'false'
+      description: Skip certificate and hostname verification for the DB Route.
+  workspaces:
+    - name: reports
+      description: Workspace containing the phase summaries.
+  volumes:
+    - name: trusted-ca
+      configMap:
+        name: $(params.ca-bundle-configmap)
+        optional: true
+  steps:
+    - name: store
+      image: $(params.mcp-eval-image)
+      imagePullPolicy: Always
+      volumeMounts:
+        - name: trusted-ca
+          mountPath: /var/trusted-ca
+          readOnly: true
+      env:
+        - name: DATABASE_URL
+          valueFrom:
+            secretKeyRef:
+              name: $(params.database-secret)
+              key: database-url
+        - name: DB_TLS_ROUTE_HOST
+          valueFrom:
+            secretKeyRef:
+              name: $(params.database-secret)
+              key: database-tls-route-host
+              optional: true
+        - name: DB_INSECURE_SSL
+          value: $(params.insecure-ssl)
+        - name: SUMMARY_DIR
+          value: $(params.summary-dir)
+        - name: FACTS_DIR
+          value: $(params.facts-dir)
+        - name: SCORECARD_CONFIG
+          value: $(params.scorecard-config)
+        - name: COMPONENT_NAME
+          value: $(params.component-name)
+        - name: GIT_URL
+          value: $(params.git-url)
+        - name: COMMIT_SHA
+          value: $(params.commit-sha)
+        - name: PIPELINE_RUN_ID
+          value: $(params.pipeline-run-id)
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+
+        STARTED_AT=$(python3 - "$PIPELINE_RUN_ID" "$(context.taskRun.namespace)" <<'PY'
+        import sys
+        from kubernetes import client, config
+
+        config.load_incluster_config()
+        run = client.CustomObjectsApi().get_namespaced_custom_object(
+            group="tekton.dev",
+            version="v1",
+            namespace=sys.argv[2],
+            plural="pipelineruns",
+            name=sys.argv[1],
+            _request_timeout=30,
+        )
+        started_at = (run.get("status") or {}).get("startTime")
+        if not started_at:
+            raise SystemExit(f"PipelineRun {sys.argv[2]}/{sys.argv[1]} has no status.startTime")
+        print(started_at)
+        PY
+        )
+
+        if [ -n "${DB_TLS_ROUTE_HOST:-}" ]; then
+          python3 - "$DB_TLS_ROUTE_HOST" <<'PY' &
+        import os
+        import socket
+        import ssl
+        import sys
+        import threading
+
+        route_host = sys.argv[1]
+        context = ssl.create_default_context()
+        ca_bundle = "/var/trusted-ca/ca-bundle.crt"
+        if os.environ.get("DB_INSECURE_SSL") == "true":
+            context.check_hostname = False
+            context.verify_mode = ssl.CERT_NONE
+        elif os.path.isfile(ca_bundle):
+            context.load_verify_locations(cafile=ca_bundle)
+
+        def relay(source, destination):
+            try:
+                while data := source.recv(65536):
+                    destination.sendall(data)
+            except OSError:
+                pass
+            finally:
+                try:
+                    destination.shutdown(socket.SHUT_WR)
+                except OSError:
+                    pass
+
+        def handle(connection):
+            try:
+                upstream = socket.create_connection((route_host, 443))
+                upstream = context.wrap_socket(upstream, server_hostname=route_host)
+            except Exception as error:
+                print(f"DB tunnel connection failed: {error}", flush=True)
+                connection.close()
+                return
+            first = threading.Thread(target=relay, args=(connection, upstream), daemon=True)
+            second = threading.Thread(target=relay, args=(upstream, connection), daemon=True)
+            first.start()
+            second.start()
+            first.join()
+            second.join()
+            connection.close()
+            upstream.close()
+
+        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind(("127.0.0.1", 5432))
+        listener.listen(20)
+        while True:
+            connection, _ = listener.accept()
+            threading.Thread(target=handle, args=(connection,), daemon=True).start()
+        PY
+          for attempt in $(seq 1 20); do
+            python3 -c "import socket; socket.create_connection(('127.0.0.1', 5432), 1).close()" \
+              2>/dev/null && break
+            if [ "$attempt" -eq 20 ]; then
+              echo "DB TLS tunnel did not start on 127.0.0.1:5432" >&2
+              exit 1
+            fi
+            sleep 0.5
+          done
+        fi
+
+        python3 /opt/publish_to_db/scripts/store_mcp_results.py \
+          --report-dir "$(workspaces.reports.path)/$SUMMARY_DIR" \
+          --facts-dir "$(workspaces.reports.path)/$FACTS_DIR" \
+          --scorecard-config "/opt/generate_compass_facts/$SCORECARD_CONFIG" \
+          --component-name "$COMPONENT_NAME" \
+          --git-url "$GIT_URL" \
+          --commit-sha "$COMMIT_SHA" \
+          --pipeline-run-id "$PIPELINE_RUN_ID" \
+          --started-at "$STARTED_AT"
