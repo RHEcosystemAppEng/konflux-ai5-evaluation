@@ -19,6 +19,13 @@ SOURCES = {
 }
 
 
+def check_status(entry: dict) -> str:
+    status = entry.get("status")
+    if status in ("pass", "fail", "not_evaluated"):
+        return status
+    return "pass" if entry["passed"] else "fail"
+
+
 def load_compass_identifiers(
     facts_dir: Path, scorecard_path: Path
 ) -> tuple[str | None, dict[tuple[str, str], str]]:
@@ -81,7 +88,11 @@ def main() -> None:
         raise FileNotFoundError(f"No MCP phase summaries found in {args.report_dir}")
 
     phases_found = {summary["phase"] for summary in summaries}
-    if any(not summary["passed"] for summary in summaries):
+    if any(
+        check_status(entry) == "fail"
+        for summary in summaries
+        for entry in summary["checks"]
+    ):
         overall_status = "fail"
     elif not {"static-eval", "conformance-eval"} <= phases_found:
         overall_status = "incomplete"
@@ -159,9 +170,7 @@ def main() -> None:
             )
 
             for entry in summary["checks"]:
-                status = entry.get("status")
-                if status not in ("pass", "fail", "not_evaluated"):
-                    status = "pass" if entry["passed"] else "fail"
+                status = check_status(entry)
 
                 db.execute(
                     text("""
