@@ -35,16 +35,6 @@ phases:
       openapi-conformance:
         name: OpenAPI Conformance
         fact_ref: "abevalflow:default/mcp_openapi_conformance"
-      tool-name-rules:
-        name: Tool-Name Rules
-        fact_ref: "abevalflow:default/mcp_tool_name_rules"
-        source: compass
-        consumed: true
-      oauth-catalog-match:
-        name: OAuth Matches Catalog
-        fact_ref: "abevalflow:default/mcp_oauth_catalog_match"
-        source: compass
-        consumed: true
 
   behavioral-eval:
     source: pipeline

@@ -17,10 +17,7 @@ probes as a Kubernetes Job on the target cluster.
 | job-timeout | Timeout for probe Job (seconds) | `300` | false |
 | openapi-url | Explicit OpenAPI contract URL | `""` | false |
 | mcp-path | URL path suffix for MCP Streamable HTTP endpoint | `/mcp` | false |
-| secrets-namespace | Namespace on target cluster where Compass secret is stored | `default` | false |
-| compass-secret | Secret name for Compass SoundCheck credentials | `mcp-eval-compass` | false |
 | job-template | Relative path to the Kubernetes Job template (from task directory) | `templates/mcp-conformance-eval-job.yaml` | false |
-| ca-secret | Secret name for CA certificate for internal Compass endpoints | `mcp-eval-ca` | false |
 | pipeline-run-id | Pipeline run ID for unique job naming; task run UID used if empty | `""` | false |
 
 ## Results
@@ -36,17 +33,10 @@ probes as a Kubernetes Job on the target cluster.
 | reports | Persistent workspace for report and result output. |
 | target-kubeconfig | Kubeconfig for the target cluster where the MCP server is deployed. |
 
-## Secrets
-
-Secrets are read from the **target test cluster** (in the namespace
-specified by `secrets-namespace`, default `default`) and copied into the
-ephemeral evaluation namespace.
-
-| Secret (param) | Keys | Source | Purpose |
-|---|---|---|---|
-| `compass-secret` (default `mcp-eval-compass`) | `api-key`, `compass-url`, `entity-ref` | Target cluster (`secrets-namespace`) | Compass SoundCheck credentials for conformance probe use. |
-
 ## Usage
+
+Pin the Task bundle and the MCP evaluation image that contains the updated
+probe Job template and the six direct checks.
 
 ```yaml
 - name: mcp-conformance-eval
@@ -57,10 +47,12 @@ ephemeral evaluation namespace.
     - name: name
       value: mcp-conformance-eval
     - name: bundle
-      value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-conformance-eval:0.1.0@sha256:b9cb83c66f105eb0db6e7d6f21440502a1abdbc3bbe03687b5c3540959c20a45"
+      value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-conformance-eval:0.1.0@sha256:<task-bundle-digest>"
     - name: kind
       value: task
   params:
+  - name: mcp-eval-image
+    value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval@sha256:<mcp-image-digest>"
   - name: namespace-name
     value: $(tasks.create-namespace.results.namespace-name)
   workspaces:
