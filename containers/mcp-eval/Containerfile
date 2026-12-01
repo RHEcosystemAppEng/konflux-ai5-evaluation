@@ -24,7 +24,7 @@
 FROM quay.io/ecosystem-appeng/mcpchecker-runner:latest@sha256:2f94cdc3a7d0aa40680c8f12b50cdd93179a729d1c29c1645d31ed3dd0b62577 AS mcpchecker-runner
 
 # ── Stage 2: Runtime image (agent-eval-harness provides abevalflow + Node.js + pyyaml) ──
-FROM quay.io/ecosystem-appeng/agent-eval-harness:v1.2.8
+FROM quay.io/ecosystem-appeng/agent-eval-harness:v1.2.9
 
 ARG HELM_VERSION=3.22.1
 ARG HELM_SHA256=896cf63684a42a723d61c980369d6e588330927deb13676ca0d85006dd6da0ea
