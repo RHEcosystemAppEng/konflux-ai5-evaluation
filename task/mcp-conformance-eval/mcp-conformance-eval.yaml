@@ -20,7 +20,7 @@ spec:
       default: "quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1.1"
       description: >-
         MCP eval image with the probe dependencies (httpx, pydantic, pyyaml) and
-        the pipeline code (scripts, abevalflow.mcp) baked in at PYTHONPATH=/opt.
+        the conformance evaluation scripts.
     - name: namespace-name
       type: string
       description: Ephemeral namespace where the MCP server is deployed
