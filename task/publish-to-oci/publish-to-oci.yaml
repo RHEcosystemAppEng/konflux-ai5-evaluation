@@ -145,7 +145,9 @@ spec:
         echo "$ATTACH_OUTPUT"
         ATTACH_DIGEST=$(printf '%s\n' "$ATTACH_OUTPUT" | sed -n 's/^Digest: //p' | tail -n 1)
         [[ "$ATTACH_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
-        printf '{"uri":"%s","digest":"%s"}' "$IMAGE_URL" "$ATTACH_DIGEST" > "$(results.report-referrer.path)"
+        # jq escapes the values, so the object result is always valid JSON.
+        jq -cj -n --arg uri "$IMAGE_URL" --arg digest "$ATTACH_DIGEST" \
+          '{uri: $uri, digest: $digest}' > "$(results.report-referrer.path)"
       env:
         - name: IMAGE_URL
           value: $(params.image-url)
