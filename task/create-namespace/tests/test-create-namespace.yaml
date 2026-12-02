@@ -119,7 +119,7 @@ spec:
           value: "appstudio-pipeline"
         - name: pipeline-sa-namespace
           value: "$(context.pipelineRun.namespace)"
-        - name: endpoints-secret
+        - name: mcp-endpoints
           value: network-fixture-$(context.pipelineRun.uid)
         - name: llm-agent-secret
           value: network-fixture-$(context.pipelineRun.uid)-llm

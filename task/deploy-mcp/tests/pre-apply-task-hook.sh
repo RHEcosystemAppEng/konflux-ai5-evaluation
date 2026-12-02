@@ -12,7 +12,8 @@ kubectl apply -n "$TEST_NS" -f "$TASK_DIR/../create-namespace/create-namespace.y
 
 # Test the guard from the checkout before the evaluation image is rebuilt.
 kubectl create configmap deploy-mcp-policy-guard -n "$TEST_NS" \
-  --from-file=policy_guard.py="$TASK_DIR/scripts/policy_guard.py" --dry-run=client -o yaml \
+  --from-file=policy_guard.py="$TASK_DIR/scripts/policy_guard.py" \
+  --from-file=test_policy_guard.py="$TASK_DIR/tests/test_policy_guard.py" --dry-run=client -o yaml \
   | kubectl apply -n "$TEST_NS" -f -
 yq -i '
   .spec.volumes += [{"name": "policy-guard", "configMap": {

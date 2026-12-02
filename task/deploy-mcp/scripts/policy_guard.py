@@ -27,11 +27,28 @@ def validate(value):
         for child in value:
             validate(child)
 
+def list_items(resource):
+    items = resource.get("items")
+    if not isinstance(items, list):
+        return None
+    kind = resource.get("kind")
+    if not isinstance(kind, str) or not kind.endswith("List"):
+        raise ValueError("a resource with a top-level items array must use a List kind")
+    # Kubernetes can infer a typed list item's kind and apiVersion.
+    # Require both explicitly so the guard checks the same resource Helm sees.
+    for item in items:
+        if not isinstance(item, dict) or not all(
+            isinstance(item.get(field), str) and item[field] for field in ("kind", "apiVersion")
+        ):
+            raise ValueError("List items must declare kind and apiVersion")
+    return items
+
+
 def chart_resources(documents):
     for resource in documents:
         if isinstance(resource, dict):
-            items = resource.get("items")
-            if isinstance(items, list):
+            items = list_items(resource)
+            if items is not None:
                 yield from chart_resources(items)
             else:
                 yield resource
@@ -112,11 +129,12 @@ def label_mcp_pods(resource, node):
     if not isinstance(resource, dict):
         return node
     kind = resource.get("kind", "")
-    if isinstance(resource.get("items"), list):
+    members = list_items(resource)
+    if members is not None:
         items = get_field(node, "items")
         if isinstance(items, yaml.SequenceNode):
             labeled = [label_mcp_pods(item, child)
-                       for item, child in zip(resource["items"], items.value)]
+                       for item, child in zip(members, items.value)]
             return with_field(node, "items", yaml.SequenceNode(items.tag, labeled, flow_style=items.flow_style))
         return node
     if kind == "Pod":

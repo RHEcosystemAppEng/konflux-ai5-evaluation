@@ -235,7 +235,7 @@ spec:
         JOB_NAME="${TASK_NAME}-${RUN_ID}"
 
         # Apply the Job
-        oc apply --namespace="$NAMESPACE" -f "$(workspaces.reports.path)/mcp-behavioral-eval-job.yaml"
+        oc apply -f "$(workspaces.reports.path)/mcp-behavioral-eval-job.yaml" --namespace="$NAMESPACE"
 
         # Wait for Job completion
         TIMEOUT=$JOB_TIMEOUT

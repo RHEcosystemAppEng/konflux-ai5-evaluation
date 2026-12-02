@@ -8,6 +8,27 @@ spec:
     - name: tests-workspace
       description: The workspace provided by the test runner script.
   tasks:
+    - name: policy-guard-tests
+      taskSpec:
+        volumes:
+          - name: policy-guard
+            configMap:
+              name: deploy-mcp-policy-guard
+        steps:
+          - name: run
+            image: quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1
+            env:
+              - name: POLICY_GUARD
+                value: /mnt/policy-guard/policy_guard.py
+            volumeMounts:
+              - name: policy-guard
+                mountPath: /mnt/policy-guard
+                readOnly: true
+            script: |
+              #!/usr/bin/env bash
+              set -euo pipefail
+              python3 -B -m unittest discover -s /mnt/policy-guard -p test_policy_guard.py -v
+
     - name: setup-kubeconfig
       taskSpec:
         workspaces:

@@ -23,7 +23,7 @@ namespace.
 | name | description | default value | required |
 |---|---|---|---|
 | pipeline-run-id | Pipeline run ID, used to generate a unique namespace name | | true |
-| endpoints-secret | MCP owner's endpoint Secret in the Konflux TaskRun namespace | `mcp-eval-endpoints` | false |
+| mcp-endpoints | MCP owner's endpoint Secret in the Konflux TaskRun namespace | `mcp-endpoints` | false |
 | llm-agent-secret | Maintainer's LLM agent Secret on the target cluster. Empty skips the lookup. | `mcp-eval-llm-agent` | false |
 | compass-secret | Maintainer's Compass Secret on the target cluster. Empty skips the lookup. | `mcp-eval-compass` | false |
 | secrets-namespace | Namespace containing the maintainer Secrets on the target cluster | `default` | false |
@@ -48,13 +48,15 @@ namespace.
 ## Network access
 
 The MCP owner sets `backend-endpoints` and, if needed, `openapi-endpoints`
-in the `mcp-eval-endpoints` Secret in the Konflux PipelineRun namespace.
+in the `mcp-endpoints` Secret in the Konflux PipelineRun namespace.
 Set `openapi-endpoints` only for a spec hosted outside the MCP Service.
 The evaluator-to-MCP rule already covers a spec served through that Service.
 
 Target cluster maintainers add an `egress-endpoints` key to each existing
 `mcp-eval-llm-agent` and `mcp-eval-compass` Secret. The Task reads these keys
 using `target-kubeconfig`, whose identity needs `get` access to those Secrets.
+The behavioral agent and judge share the provider URLs from the agent Secret.
+The `mcp-eval-llm-judge` Secret supplies the judge's model name.
 Set `llm-agent-secret`, `compass-secret`, and `secrets-namespace` in the
 maintained Pipeline to match the Job Tasks when overriding their defaults.
 
@@ -106,8 +108,8 @@ the digest pins in the usage examples.
   params:
   - name: pipeline-run-id
     value: $(context.pipelineRun.name)
-  - name: endpoints-secret
-    value: mcp-eval-endpoints
+  - name: mcp-endpoints
+    value: mcp-endpoints
   - name: service-port
     value: $(params.SERVICE_PORT)
   workspaces:
@@ -116,6 +118,6 @@ the digest pins in the usage examples.
 ```
 
 When adopting this Task version, replace the consumer Pipeline's
-`backend-endpoints` Task parameter with the `endpoints-secret` reference above.
+`backend-endpoints` Task parameter with the `mcp-endpoints` reference above.
 
 Namespace teardown removes all policies with the namespace.

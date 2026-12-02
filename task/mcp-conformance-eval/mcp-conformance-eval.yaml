@@ -226,7 +226,7 @@ spec:
         fi
 
         # Apply the Job
-        oc apply --namespace="$NAMESPACE" -f "$(workspaces.reports.path)/conformance-eval-job.yaml"
+        oc apply -f "$(workspaces.reports.path)/conformance-eval-job.yaml" --namespace="$NAMESPACE"
 
         RESULTS_DIR="$(workspaces.reports.path)/results"
         mkdir -p "$RESULTS_DIR"
