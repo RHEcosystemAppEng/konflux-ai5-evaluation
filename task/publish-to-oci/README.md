@@ -25,12 +25,16 @@ evidence and run detail:
 ## Steps
 
 1. `build-manifest` — inventories whatever the evaluation tasks actually
-   wrote, generates `summary.json`, and packages `facts/`, `reports/`, and
-   the manifest into `reports.tar.gz`. Each inventoried file records its
-   path and its verdict when the file carries one: `phase`/`passed` for
-   eval summaries, `passed` for Compass fact files. The task does not
-   hardcode which reports must exist, so the evaluation chain can evolve
-   without changes here.
+   wrote, generates `summary.json`, and packages whichever of `facts/` and
+   `reports/` exist, plus the manifest, into `reports.tar.gz`. In pipelines
+   that do not run `generate-compass-facts`, `facts/` is absent and only the
+   reports are published. `summary.json` is best effort: every file is listed
+   by path, and a verdict is added only when the file has the expected shape
+   (`phase`/`passed` as JSON booleans for eval summaries, `passed` for
+   Compass fact files, where a multi-fact file passes only if all its facts
+   pass). Non-JSON or unexpected files are listed path-only and never fail
+   the task. The task does not hardcode which reports must exist, so the
+   evaluation chain can evolve without changes here.
 2. `attach-evidence` — resolves Konflux registry credentials with
    `select-oci-auth` and attaches the archive with `oras attach` under
    artifact type `application/vnd.agentic-eval.mcp-reports.v1`. The referrer

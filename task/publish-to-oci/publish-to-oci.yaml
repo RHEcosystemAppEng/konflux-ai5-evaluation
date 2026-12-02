@@ -48,55 +48,80 @@ spec:
           set -euo pipefail
           WS="$(workspaces.reports.path)"
           printf '%s' "summary.json" > "$(results.evidence-manifest.path)"
-          test -d "$WS/facts"
-          test -d "$WS/reports"
           python3 - "$WS" <<'PYEOF'
           import json, os, sys
 
           ws = sys.argv[1]
 
-          def inventory(rel_dir):
-              # List each evidence file with its verdict so consumers get
-              # an overview of the tarball contents and outcomes without
-              # opening every file. Absent or non-conforming keys are
-              # simply omitted, never a hard failure: the manifest
-              # inventories whatever the eval chain wrote.
+          # summary.json is a best-effort overview of the evidence: every
+          # file present is listed by path, and a verdict is added only
+          # when the file has the expected shape. Missing directories,
+          # non-JSON files, or unexpected shapes never fail the task.
+
+          def load_json(path):
+              try:
+                  with open(path) as f:
+                      return json.load(f)
+              except (OSError, ValueError):
+                  return None
+
+          def describe_report(data):
+              # mcp_eval_report_schema.json: {"phase", "passed", "checks"}
+              if not isinstance(data, dict):
+                  return {}
+              out = {}
+              if isinstance(data.get("passed"), bool):
+                  out["passed"] = data["passed"]
+              if isinstance(data.get("phase"), str):
+                  out["phase"] = data["phase"]
+              return out
+
+          def describe_facts(data):
+              # generate-compass-facts: {"facts": [{"factRef", "data": {"passed"}}]}
+              facts = data.get("facts") if isinstance(data, dict) else None
+              if not isinstance(facts, list) or not facts:
+                  return {}
+              verdicts = []
+              for fact in facts:
+                  fdata = fact.get("data") if isinstance(fact, dict) else None
+                  passed = fdata.get("passed") if isinstance(fdata, dict) else None
+                  if not isinstance(passed, bool):
+                      return {}  # unknown verdict: report none rather than guess
+                  verdicts.append(passed)
+              return {"passed": all(verdicts)}
+
+          def inventory(rel_dir, describe):
+              # os.walk yields nothing for a missing directory, e.g. facts/
+              # in pipelines that do not run generate-compass-facts.
               entries = []
-              base = os.path.join(ws, rel_dir)
-              for root, _dirs, files in sorted(os.walk(base)):
+              for root, _dirs, files in sorted(os.walk(os.path.join(ws, rel_dir))):
                   for name in sorted(files):
                       path = os.path.join(root, name)
-                      rel = os.path.relpath(path, ws)
-                      entry = {"path": rel}
-                      try:
-                          with open(path) as f:
-                              data = json.load(f)
-                          if "passed" in data:
-                              entry["passed"] = bool(data["passed"])
-                          if "phase" in data:
-                              entry["phase"] = data["phase"]
-                          facts = data.get("facts") or []
-                          if facts and "passed" in facts[0].get("data", {}):
-                              entry["passed"] = bool(facts[0]["data"]["passed"])
-                      except (OSError, ValueError):
-                          pass
-                      entries.append(entry)
+                      entries.append({"path": os.path.relpath(path, ws),
+                                      **describe(load_json(path))})
               return entries
 
           manifest = {
               "image": os.environ["IMAGE_URL"],
               "digest": os.environ["IMAGE_DIGEST"],
               "revision": os.environ["REVISION"],
-              "reports": inventory("reports"),
-              "facts": inventory("facts"),
+              "reports": inventory("reports", describe_report),
+              "facts": inventory("facts", describe_facts),
           }
           with open(os.path.join(ws, "summary.json"), "w") as f:
               json.dump(manifest, f, indent=2, sort_keys=True)
               f.write("\n")
           PYEOF
 
+          # Package whichever evidence directories exist.
           cd "$WS"
-          tar -czf reports.tar.gz facts/ reports/ summary.json
+          contents=(summary.json)
+          for dir in facts reports; do
+            if [ -d "$dir" ]; then
+              contents+=("$dir/")
+            fi
+          done
+          tar -czf reports.tar.gz "${contents[@]}"
       env:
         - name: IMAGE_URL
           value: $(params.image-url)

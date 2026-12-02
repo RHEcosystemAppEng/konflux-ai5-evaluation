@@ -111,6 +111,10 @@ spec:
                               echo '{"phase": "static-eval", "passed": true, "checks": []}' > "$WS/reports/static-eval-summary.json"
                               echo '{"phase": "conformance-eval", "passed": false, "checks": []}' > "$WS/reports/conformance-eval-summary.json"
                               echo '{"phase": "behavioral-eval", "passed": true, "checks": []}' > "$WS/reports/behavioral-eval-summary.json"
+                              # Malformed evidence must be published path-only,
+                              # never fail the task.
+                              echo '{"facts": {}}' > "$WS/facts/malformed.json"
+                              echo 'not json' > "$WS/reports/notes.txt"
                               echo '{"raw": "mcpchecker logs"}' > "$WS/results/raw.json"
 
                               IMAGE_URL="mock-registry.${TEST_NS}.svc:5000/eval/subject"
@@ -201,9 +205,11 @@ spec:
                                 --arg url "$IMAGE_URL" \
                                 --arg digest "$IMAGE_DIGEST" \
                                 '.image == $url and .digest == $digest and .revision == "deadbeef"
-                                 and (.reports | length) == 3
+                                 and (.reports | length) == 4
                                  and ([.reports[] | select(.path == "reports/conformance-eval-summary.json" and .passed == false)] | length) == 1
-                                 and ([.facts[] | select(.path == "facts/abevalflow_default_mcp_secrets.json" and .passed == true)] | length) == 1' \
+                                 and ([.reports[] | select(.path == "reports/notes.txt" and (has("passed") | not))] | length) == 1
+                                 and ([.facts[] | select(.path == "facts/abevalflow_default_mcp_secrets.json" and .passed == true)] | length) == 1
+                                 and ([.facts[] | select(.path == "facts/malformed.json" and (has("passed") | not))] | length) == 1' \
                                 summary.json > /dev/null
                               echo "referrer verified: ${REFERRER_DIGEST}"
                 taskRunSpecs:
