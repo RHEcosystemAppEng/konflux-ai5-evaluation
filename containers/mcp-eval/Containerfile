@@ -4,7 +4,7 @@
 # deterministic conformance testing, and behavioral evaluation (mcpchecker).
 #
 # Layers on top of the agent-eval-harness base image which provides:
-#   - full abevalflow library (gates, schemas, observability, mcp, reports)
+#   - shared abevalflow library (gates, schemas, observability, reports)
 #   - Python 3.12, Node.js, npm, git, tar
 #   - pyyaml (pip)
 #
