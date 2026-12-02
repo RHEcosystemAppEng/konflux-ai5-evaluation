@@ -67,6 +67,7 @@ spec:
                 pipelineSpec:
                   workspaces:
                     - name: mcp-eval
+                    - name: mcp-eval-no-facts
                   tasks:
                     - name: seed-workspace
                       description: >-
@@ -212,6 +213,102 @@ spec:
                                  and ([.facts[] | select(.path == "facts/malformed.json" and (has("passed") | not))] | length) == 1' \
                                 summary.json > /dev/null
                               echo "referrer verified: ${REFERRER_DIGEST}"
+                    # Second flow: a pipeline without generate-compass-facts
+                    # leaves no facts/ directory. The task must still publish
+                    # the reports. Runs after the first flow and attaches a
+                    # second referrer to the same subject image.
+                    - name: seed-workspace-no-facts
+                      runAfter:
+                        - verify-results
+                      workspaces:
+                        - name: reports
+                          workspace: mcp-eval-no-facts
+                      taskSpec:
+                        workspaces:
+                          - name: reports
+                        volumes:
+                          - name: test-ca
+                            configMap:
+                              name: publish-to-oci-test-ca
+                        steps:
+                          - name: seed
+                            image: quay.io/konflux-ci/task-runner:3.3.0@sha256:0428af436f6942544009e38ef452a6b747e9ec79ab22fd402a3d59585984cf81
+                            volumeMounts:
+                              - name: test-ca
+                                mountPath: /etc/test-ca
+                                readOnly: true
+                            script: |
+                              #!/usr/bin/env bash
+                              set -euo pipefail
+                              WS=/workspace/reports
+                              # Same CA placement as the first flow; deliberately
+                              # no facts/ directory.
+                              cp /etc/test-ca/ca.crt "$WS/ca.crt"
+                              mkdir -p "$WS/reports"
+                              echo '{"phase": "static-eval", "passed": true, "checks": []}' > "$WS/reports/static-eval-summary.json"
+                    - name: publish-to-oci-no-facts
+                      runAfter:
+                        - seed-workspace-no-facts
+                      taskRef:
+                        name: publish-to-oci
+                      params:
+                        - name: image-url
+                          value: TT(seed-workspace.results.image-url)
+                        - name: image-digest
+                          value: TT(seed-workspace.results.image-digest)
+                        - name: revision
+                          value: deadbeef
+                      workspaces:
+                        - name: reports
+                          workspace: mcp-eval-no-facts
+                    - name: verify-no-facts
+                      runAfter:
+                        - publish-to-oci-no-facts
+                      params:
+                        - name: image-url
+                          value: TT(seed-workspace.results.image-url)
+                        - name: referrer-digest
+                          value: TT(publish-to-oci-no-facts.results.report-referrer.digest)
+                      workspaces:
+                        - name: reports
+                          workspace: mcp-eval-no-facts
+                      taskSpec:
+                        workspaces:
+                          - name: reports
+                        params:
+                          - name: image-url
+                          - name: referrer-digest
+                        steps:
+                          - name: verify
+                            image: quay.io/konflux-ci/task-runner:3.3.0@sha256:0428af436f6942544009e38ef452a6b747e9ec79ab22fd402a3d59585984cf81
+                            env:
+                              - name: SSL_CERT_FILE
+                                value: /workspace/reports/ca.crt
+                              - name: IMAGE_URL
+                                value: PP(image-url)
+                              - name: REFERRER_DIGEST
+                                value: PP(referrer-digest)
+                            script: |
+                              #!/usr/bin/env bash
+                              set -euo pipefail
+
+                              mkdir -p /tmp/pulled
+                              cd /tmp/pulled
+                              oras pull "${IMAGE_URL}@${REFERRER_DIGEST}"
+                              tar -tzf reports.tar.gz > /tmp/tar-names.txt
+                              cat /tmp/tar-names.txt
+                              # Reports and manifest are published; there is no
+                              # facts/ in the package and no facts inventory.
+                              grep -qx 'summary.json' /tmp/tar-names.txt
+                              grep -qx 'reports/static-eval-summary.json' /tmp/tar-names.txt
+                              ! grep -q '^facts' /tmp/tar-names.txt
+
+                              tar -xzf reports.tar.gz summary.json
+                              jq -e '(.facts | length) == 0
+                                     and (.reports | length) == 1
+                                     and .reports[0].passed == true' \
+                                summary.json > /dev/null
+                              echo "no-facts referrer verified: ${REFERRER_DIGEST}"
                 taskRunSpecs:
                   - pipelineTaskName: seed-workspace
                     serviceAccountName: appstudio-pipeline
@@ -228,8 +325,28 @@ spec:
                           value: /workspace/reports/ca.crt
                   - pipelineTaskName: verify-results
                     serviceAccountName: appstudio-pipeline
+                  - pipelineTaskName: seed-workspace-no-facts
+                    serviceAccountName: appstudio-pipeline
+                  - pipelineTaskName: publish-to-oci-no-facts
+                    serviceAccountName: appstudio-pipeline
+                    podTemplate:
+                      env:
+                        # Same CA placement as the first flow, on the
+                        # mcp-eval-no-facts workspace.
+                        - name: SSL_CERT_FILE
+                          value: /workspace/reports/ca.crt
+                  - pipelineTaskName: verify-no-facts
+                    serviceAccountName: appstudio-pipeline
                 workspaces:
                   - name: mcp-eval
+                    volumeClaimTemplate:
+                      spec:
+                        accessModes:
+                          - ReadWriteOnce
+                        resources:
+                          requests:
+                            storage: 512Mi
+                  - name: mcp-eval-no-facts
                     volumeClaimTemplate:
                       spec:
                         accessModes:
