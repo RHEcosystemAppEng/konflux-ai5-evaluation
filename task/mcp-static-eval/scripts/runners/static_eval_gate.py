@@ -23,8 +23,9 @@ import sys
 from pathlib import Path
 
 from abevalflow.gates.base import GateMode
-from abevalflow.mcp.gates import run_static_eval
 from abevalflow.schemas import GatePolicy
+
+from ..gates import run_static_eval
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)

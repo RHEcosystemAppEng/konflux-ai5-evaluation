@@ -19,9 +19,8 @@ import logging
 import sys
 from pathlib import Path
 
-from abevalflow.mcp.gates.static_eval_license_gate import DEFAULT_ALLOWED_LICENSES
-from abevalflow.mcp.helpers import make_finding
-from .helpers import run_tool, write_scan
+from ..gates.static_eval_license_gate import DEFAULT_ALLOWED_LICENSES
+from .helpers import make_finding, run_tool, write_scan
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
