@@ -1,0 +1,157 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: publish-to-oci
+  annotations:
+    tekton.dev/tags: konflux
+  labels:
+    app.kubernetes.io/version: 0.1.0
+spec:
+  description: >-
+    Package curated MCP evaluation evidence (Compass facts, evaluation
+    summaries, and a self-describing manifest) from the shared mcp-eval
+    workspace and attach it to the built component image as an OCI referrer
+    using Konflux registry credentials. Raw collected results and job
+    specifications stay workspace-local.
+  params:
+    - name: image-url
+      type: string
+      description: Built component image repository for evidence attachment.
+    - name: image-digest
+      type: string
+      description: Built component image digest for evidence attachment.
+    - name: revision
+      type: string
+      description: Evaluated source commit SHA recorded in the evidence manifest.
+    - name: artifact-type
+      type: string
+      default: application/vnd.agentic-eval.mcp-reports.v1
+      description: OCI referrer artifact type for the evidence package.
+  workspaces:
+    - name: reports
+      description: Shared mcp-eval workspace containing facts/ and reports/.
+  results:
+    - name: report-referrer
+      type: object
+      description: Evidence OCI referrer {uri,digest} attached to the built image.
+      properties:
+        uri: {}
+        digest: {}
+    - name: evidence-manifest
+      description: Workspace-relative path to the generated summary.json manifest.
+  steps:
+    - name: build-manifest
+      image: registry.access.redhat.com/ubi9/python-311:latest
+      command: [bash, -c]
+      args:
+        - |
+          set -euo pipefail
+          WS="$(workspaces.reports.path)"
+          printf '%s' "summary.json" > "$(results.evidence-manifest.path)"
+          python3 - "$WS" <<'PYEOF'
+          import json, os, sys
+
+          ws = sys.argv[1]
+
+          # summary.json is a best-effort overview of the evidence: every
+          # file present is listed by path, and a verdict is added only
+          # when the file has the expected shape. Missing directories,
+          # non-JSON files, or unexpected shapes never fail the task.
+
+          def load_json(path):
+              try:
+                  with open(path) as f:
+                      return json.load(f)
+              except (OSError, ValueError):
+                  return None
+
+          def describe_report(data):
+              # mcp_eval_report_schema.json: {"phase", "passed", "checks"}
+              if not isinstance(data, dict):
+                  return {}
+              out = {}
+              if isinstance(data.get("passed"), bool):
+                  out["passed"] = data["passed"]
+              if isinstance(data.get("phase"), str):
+                  out["phase"] = data["phase"]
+              return out
+
+          def describe_facts(data):
+              # generate-compass-facts: {"facts": [{"factRef", "data": {"passed"}}]}
+              facts = data.get("facts") if isinstance(data, dict) else None
+              if not isinstance(facts, list) or not facts:
+                  return {}
+              verdicts = []
+              for fact in facts:
+                  fdata = fact.get("data") if isinstance(fact, dict) else None
+                  passed = fdata.get("passed") if isinstance(fdata, dict) else None
+                  if not isinstance(passed, bool):
+                      return {}  # unknown verdict: report none rather than guess
+                  verdicts.append(passed)
+              return {"passed": all(verdicts)}
+
+          def inventory(rel_dir, describe):
+              # os.walk yields nothing for a missing directory, e.g. facts/
+              # in pipelines that do not run generate-compass-facts.
+              entries = []
+              for root, _dirs, files in sorted(os.walk(os.path.join(ws, rel_dir))):
+                  for name in sorted(files):
+                      path = os.path.join(root, name)
+                      entries.append({"path": os.path.relpath(path, ws),
+                                      **describe(load_json(path))})
+              return entries
+
+          manifest = {
+              "image": os.environ["IMAGE_URL"],
+              "digest": os.environ["IMAGE_DIGEST"],
+              "revision": os.environ["REVISION"],
+              "reports": inventory("reports", describe_report),
+              "facts": inventory("facts", describe_facts),
+          }
+          with open(os.path.join(ws, "summary.json"), "w") as f:
+              json.dump(manifest, f, indent=2, sort_keys=True)
+              f.write("\n")
+          PYEOF
+
+          # Package whichever evidence directories exist.
+          cd "$WS"
+          contents=(summary.json)
+          for dir in facts reports; do
+            if [ -d "$dir" ]; then
+              contents+=("$dir/")
+            fi
+          done
+          tar -czf reports.tar.gz "${contents[@]}"
+      env:
+        - name: IMAGE_URL
+          value: $(params.image-url)
+        - name: IMAGE_DIGEST
+          value: $(params.image-digest)
+        - name: REVISION
+          value: $(params.revision)
+    - name: attach-evidence
+      image: quay.io/konflux-ci/task-runner:3.3.0@sha256:0428af436f6942544009e38ef452a6b747e9ec79ab22fd402a3d59585984cf81
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        WS="$(workspaces.reports.path)"
+        test -s "$WS/reports.tar.gz"
+        select-oci-auth "$IMAGE_URL" > "$HOME/auth.json"
+        cd "$WS"
+        ATTACH_OUTPUT=$(retry oras attach --no-tty --registry-config "$HOME/auth.json" \
+          --artifact-type "$ARTIFACT_TYPE" \
+          "${IMAGE_URL}@${IMAGE_DIGEST}" \
+          "reports.tar.gz:application/gzip" 2>&1) || { echo "$ATTACH_OUTPUT"; exit 1; }
+        echo "$ATTACH_OUTPUT"
+        ATTACH_DIGEST=$(printf '%s\n' "$ATTACH_OUTPUT" | sed -n 's/^Digest: //p' | tail -n 1)
+        [[ "$ATTACH_DIGEST" =~ ^sha256:[0-9a-f]{64}$ ]]
+        # jq escapes the values, so the object result is always valid JSON.
+        jq -cj -n --arg uri "$IMAGE_URL" --arg digest "$ATTACH_DIGEST" \
+          '{uri: $uri, digest: $digest}' > "$(results.report-referrer.path)"
+      env:
+        - name: IMAGE_URL
+          value: $(params.image-url)
+        - name: IMAGE_DIGEST
+          value: $(params.image-digest)
+        - name: ARTIFACT_TYPE
+          value: $(params.artifact-type)

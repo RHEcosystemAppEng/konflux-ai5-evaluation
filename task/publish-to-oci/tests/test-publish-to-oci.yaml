@@ -1,0 +1,388 @@
+# End-to-end test for publish-to-oci.
+#
+# The full task, including the attach step, runs against a mock OCI
+# registry (zot) that pre-apply-task-hook.sh deploys in the test
+# namespace with a self-signed TLS certificate. The task is applied
+# unmodified: the test copies the CA onto the shared mcp-eval workspace
+# (which Tekton mounts in every step of the task at /workspace/reports)
+# and points the task's SSL_CERT_FILE at it through PipelineRun
+# taskRunSpecs podTemplate env, a run-level Tekton override (TEP-101),
+# not a task accommodation.
+#
+# The test runner (this pipeline) cannot pass podTemplate itself (the
+# shared-CI harness starts it with a fixed `tkn p start` invocation), so
+# its single task applies a nested PipelineRun that drives the real
+# task end to end: seed an evidence workspace and a subject image,
+# run publish-to-oci, then verify the attached referrer.
+#
+# Placeholders TT( and PP( are replaced with Tekton variable references
+# after this script is emitted, so the runner script itself contains no
+# Tekton script interpolation.
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: test-publish-to-oci
+spec:
+  workspaces:
+    - name: tests-workspace
+      description: The workspace provided by the test runner script.
+  tasks:
+    - name: run-e2e
+      description: >-
+        Applies and drives the nested PipelineRun that exercises the real
+        publish-to-oci task against the in-cluster mock registry.
+      taskSpec:
+        steps:
+          - name: run
+            image: quay.io/konflux-ci/task-runner:3.3.0@sha256:0428af436f6942544009e38ef452a6b747e9ec79ab22fd402a3d59585984cf81
+            env:
+              - name: TEST_NS
+                valueFrom:
+                  fieldRef:
+                    fieldPath: metadata.namespace
+            script: |
+              #!/usr/bin/env bash
+              set -euo pipefail
+
+              # kubectl has no in-cluster config fallback; build one from
+              # this pod's service account.
+              export KUBECONFIG=/tmp/kubeconfig
+              kubectl config set-cluster in-cluster \
+                --server="https://${KUBERNETES_SERVICE_HOST}:${KUBERNETES_SERVICE_PORT}" \
+                --certificate-authority=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt >/dev/null
+              kubectl config set-credentials sa \
+                --token="$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)" >/dev/null
+              kubectl config set-context ctx --cluster=in-cluster --user=sa \
+                --namespace="${TEST_NS}" >/dev/null
+              kubectl config use-context ctx >/dev/null
+
+              # The heredoc body below is at this script's column zero;
+              # only its internal structure is indented.
+              cat > /tmp/pipelinerun.yaml <<'PIPELINERUN'
+              apiVersion: tekton.dev/v1
+              kind: PipelineRun
+              metadata:
+                name: publish-to-oci-e2e
+              spec:
+                pipelineSpec:
+                  workspaces:
+                    - name: mcp-eval
+                    - name: mcp-eval-no-facts
+                  tasks:
+                    - name: seed-workspace
+                      description: >-
+                        Seeds the mcp-eval evidence workspace and pushes a
+                        subject image to the mock registry.
+                      taskSpec:
+                        workspaces:
+                          - name: reports
+                        volumes:
+                          - name: test-ca
+                            configMap:
+                              name: publish-to-oci-test-ca
+                        results:
+                          - name: image-url
+                          - name: image-digest
+                        steps:
+                          - name: seed
+                            image: quay.io/konflux-ci/task-runner:3.3.0@sha256:0428af436f6942544009e38ef452a6b747e9ec79ab22fd402a3d59585984cf81
+                            volumeMounts:
+                              - name: test-ca
+                                mountPath: /etc/test-ca
+                                readOnly: true
+                            env:
+                              - name: SSL_CERT_FILE
+                                value: /etc/test-ca/ca.crt
+                              - name: TEST_NS
+                                valueFrom:
+                                  fieldRef:
+                                    fieldPath: metadata.namespace
+                            script: |
+                              #!/usr/bin/env bash
+                              set -euo pipefail
+                              WS=/workspace/reports
+                              # The task under test cannot be modified, so its
+                              # SSL_CERT_FILE (podTemplate env) must point at a
+                              # real file in its containers. Tekton mounts the
+                              # shared workspace in every step at
+                              # /workspace/reports: place the CA there.
+                              cp /etc/test-ca/ca.crt "$WS/ca.crt"
+                              mkdir -p "$WS/facts" "$WS/reports" "$WS/results"
+                              echo '{"facts": [{"factRef": "abevalflow:default/mcp_secrets", "data": {"passed": true, "score": 1.0}}], "cache": true}' > "$WS/facts/abevalflow_default_mcp_secrets.json"
+                              echo '{"phase": "static-eval", "passed": true, "checks": []}' > "$WS/reports/static-eval-summary.json"
+                              echo '{"phase": "conformance-eval", "passed": false, "checks": []}' > "$WS/reports/conformance-eval-summary.json"
+                              echo '{"phase": "behavioral-eval", "passed": true, "checks": []}' > "$WS/reports/behavioral-eval-summary.json"
+                              # Malformed evidence must be published path-only,
+                              # never fail the task.
+                              echo '{"facts": {}}' > "$WS/facts/malformed.json"
+                              echo 'not json' > "$WS/reports/notes.txt"
+                              echo '{"raw": "mcpchecker logs"}' > "$WS/results/raw.json"
+
+                              IMAGE_URL="mock-registry.${TEST_NS}.svc:5000/eval/subject"
+                              printf '%s' "$IMAGE_URL" > /tekton/results/image-url
+                              echo '{}' > /tmp/subject.json
+                              # oras requires relative paths (they become the
+                              # artifact-internal paths); push from /tmp.
+                              cd /tmp
+                              oras push "$IMAGE_URL:latest" subject.json:application/json 2>&1 | tee /dev/stderr \
+                                | sed -n 's/^Digest: //p' | tail -n 1 | tr -d '\n' > /tekton/results/image-digest
+                              test -s /tekton/results/image-digest
+                      workspaces:
+                        - name: reports
+                          workspace: mcp-eval
+                    - name: publish-to-oci
+                      taskRef:
+                        name: publish-to-oci
+                      params:
+                        - name: image-url
+                          value: TT(seed-workspace.results.image-url)
+                        - name: image-digest
+                          value: TT(seed-workspace.results.image-digest)
+                        - name: revision
+                          value: deadbeef
+                      workspaces:
+                        - name: reports
+                          workspace: mcp-eval
+                    - name: verify-results
+                      runAfter:
+                        - publish-to-oci
+                      params:
+                        - name: image-url
+                          value: TT(seed-workspace.results.image-url)
+                        - name: image-digest
+                          value: TT(seed-workspace.results.image-digest)
+                        - name: referrer-digest
+                          value: TT(publish-to-oci.results.report-referrer.digest)
+                      workspaces:
+                        - name: reports
+                          workspace: mcp-eval
+                      taskSpec:
+                        workspaces:
+                          - name: reports
+                        params:
+                          - name: image-url
+                          - name: image-digest
+                          - name: referrer-digest
+                        steps:
+                          - name: verify
+                            image: quay.io/konflux-ci/task-runner:3.3.0@sha256:0428af436f6942544009e38ef452a6b747e9ec79ab22fd402a3d59585984cf81
+                            env:
+                              - name: SSL_CERT_FILE
+                                # CA placed on the shared workspace by
+                                # seed-workspace (mounted at /workspace/reports).
+                                value: /workspace/reports/ca.crt
+                              - name: IMAGE_URL
+                                value: PP(image-url)
+                              - name: IMAGE_DIGEST
+                                value: PP(image-digest)
+                              - name: REFERRER_DIGEST
+                                value: PP(referrer-digest)
+                            script: |
+                              #!/usr/bin/env bash
+                              set -euo pipefail
+
+                              ARTIFACT_TYPE="application/vnd.agentic-eval.mcp-reports.v1"
+
+                              # The referrer must be discoverable from the subject and
+                              # match the digest the task reported.
+                              oras discover --format json "${IMAGE_URL}@${IMAGE_DIGEST}" > /tmp/discover.json
+                              cat /tmp/discover.json
+                              jq -e --arg t "$ARTIFACT_TYPE" --arg d "$REFERRER_DIGEST" \
+                                'any(.referrers[]?; .artifactType == $t and .digest == $d)' \
+                                /tmp/discover.json > /dev/null
+
+                              # Pull the referrer and inspect the packaged evidence.
+                              mkdir -p /tmp/pulled
+                              cd /tmp/pulled
+                              oras pull "${IMAGE_URL}@${REFERRER_DIGEST}"
+                              tar -tzf reports.tar.gz > /tmp/tar-names.txt
+                              grep -qx 'summary.json' /tmp/tar-names.txt
+                              grep -qx 'facts/abevalflow_default_mcp_secrets.json' /tmp/tar-names.txt
+                              grep -qx 'reports/static-eval-summary.json' /tmp/tar-names.txt
+                              ! grep -qx 'results/raw.json' /tmp/tar-names.txt
+
+                              tar -xzf reports.tar.gz summary.json
+                              jq -e \
+                                --arg url "$IMAGE_URL" \
+                                --arg digest "$IMAGE_DIGEST" \
+                                '.image == $url and .digest == $digest and .revision == "deadbeef"
+                                 and (.reports | length) == 4
+                                 and ([.reports[] | select(.path == "reports/conformance-eval-summary.json" and .passed == false)] | length) == 1
+                                 and ([.reports[] | select(.path == "reports/notes.txt" and (has("passed") | not))] | length) == 1
+                                 and ([.facts[] | select(.path == "facts/abevalflow_default_mcp_secrets.json" and .passed == true)] | length) == 1
+                                 and ([.facts[] | select(.path == "facts/malformed.json" and (has("passed") | not))] | length) == 1' \
+                                summary.json > /dev/null
+                              echo "referrer verified: ${REFERRER_DIGEST}"
+                    # Second flow: a pipeline without generate-compass-facts
+                    # leaves no facts/ directory. The task must still publish
+                    # the reports. Runs after the first flow and attaches a
+                    # second referrer to the same subject image.
+                    - name: seed-workspace-no-facts
+                      runAfter:
+                        - verify-results
+                      workspaces:
+                        - name: reports
+                          workspace: mcp-eval-no-facts
+                      taskSpec:
+                        workspaces:
+                          - name: reports
+                        volumes:
+                          - name: test-ca
+                            configMap:
+                              name: publish-to-oci-test-ca
+                        steps:
+                          - name: seed
+                            image: quay.io/konflux-ci/task-runner:3.3.0@sha256:0428af436f6942544009e38ef452a6b747e9ec79ab22fd402a3d59585984cf81
+                            volumeMounts:
+                              - name: test-ca
+                                mountPath: /etc/test-ca
+                                readOnly: true
+                            script: |
+                              #!/usr/bin/env bash
+                              set -euo pipefail
+                              WS=/workspace/reports
+                              # Same CA placement as the first flow; deliberately
+                              # no facts/ directory.
+                              cp /etc/test-ca/ca.crt "$WS/ca.crt"
+                              mkdir -p "$WS/reports"
+                              echo '{"phase": "static-eval", "passed": true, "checks": []}' > "$WS/reports/static-eval-summary.json"
+                    - name: publish-to-oci-no-facts
+                      runAfter:
+                        - seed-workspace-no-facts
+                      taskRef:
+                        name: publish-to-oci
+                      params:
+                        - name: image-url
+                          value: TT(seed-workspace.results.image-url)
+                        - name: image-digest
+                          value: TT(seed-workspace.results.image-digest)
+                        - name: revision
+                          value: deadbeef
+                      workspaces:
+                        - name: reports
+                          workspace: mcp-eval-no-facts
+                    - name: verify-no-facts
+                      runAfter:
+                        - publish-to-oci-no-facts
+                      params:
+                        - name: image-url
+                          value: TT(seed-workspace.results.image-url)
+                        - name: referrer-digest
+                          value: TT(publish-to-oci-no-facts.results.report-referrer.digest)
+                      workspaces:
+                        - name: reports
+                          workspace: mcp-eval-no-facts
+                      taskSpec:
+                        workspaces:
+                          - name: reports
+                        params:
+                          - name: image-url
+                          - name: referrer-digest
+                        steps:
+                          - name: verify
+                            image: quay.io/konflux-ci/task-runner:3.3.0@sha256:0428af436f6942544009e38ef452a6b747e9ec79ab22fd402a3d59585984cf81
+                            env:
+                              - name: SSL_CERT_FILE
+                                value: /workspace/reports/ca.crt
+                              - name: IMAGE_URL
+                                value: PP(image-url)
+                              - name: REFERRER_DIGEST
+                                value: PP(referrer-digest)
+                            script: |
+                              #!/usr/bin/env bash
+                              set -euo pipefail
+
+                              mkdir -p /tmp/pulled
+                              cd /tmp/pulled
+                              oras pull "${IMAGE_URL}@${REFERRER_DIGEST}"
+                              tar -tzf reports.tar.gz > /tmp/tar-names.txt
+                              cat /tmp/tar-names.txt
+                              # Reports and manifest are published; there is no
+                              # facts/ in the package and no facts inventory.
+                              grep -qx 'summary.json' /tmp/tar-names.txt
+                              grep -qx 'reports/static-eval-summary.json' /tmp/tar-names.txt
+                              ! grep -q '^facts' /tmp/tar-names.txt
+
+                              tar -xzf reports.tar.gz summary.json
+                              jq -e '(.facts | length) == 0
+                                     and (.reports | length) == 1
+                                     and .reports[0].passed == true' \
+                                summary.json > /dev/null
+                              echo "no-facts referrer verified: ${REFERRER_DIGEST}"
+                taskRunSpecs:
+                  - pipelineTaskName: seed-workspace
+                    serviceAccountName: appstudio-pipeline
+                  - pipelineTaskName: publish-to-oci
+                    serviceAccountName: appstudio-pipeline
+                    podTemplate:
+                      env:
+                        # SSL_CERT_FILE must be a path to a CA file. The test
+                        # seeds ca.crt onto the shared mcp-eval workspace,
+                        # which Tekton mounts in every step of the task at
+                        # /workspace/reports, so the unmodified task's oras
+                        # trusts the mock registry.
+                        - name: SSL_CERT_FILE
+                          value: /workspace/reports/ca.crt
+                  - pipelineTaskName: verify-results
+                    serviceAccountName: appstudio-pipeline
+                  - pipelineTaskName: seed-workspace-no-facts
+                    serviceAccountName: appstudio-pipeline
+                  - pipelineTaskName: publish-to-oci-no-facts
+                    serviceAccountName: appstudio-pipeline
+                    podTemplate:
+                      env:
+                        # Same CA placement as the first flow, on the
+                        # mcp-eval-no-facts workspace.
+                        - name: SSL_CERT_FILE
+                          value: /workspace/reports/ca.crt
+                  - pipelineTaskName: verify-no-facts
+                    serviceAccountName: appstudio-pipeline
+                workspaces:
+                  - name: mcp-eval
+                    volumeClaimTemplate:
+                      spec:
+                        accessModes:
+                          - ReadWriteOnce
+                        resources:
+                          requests:
+                            storage: 512Mi
+                  - name: mcp-eval-no-facts
+                    volumeClaimTemplate:
+                      spec:
+                        accessModes:
+                          - ReadWriteOnce
+                        resources:
+                          requests:
+                            storage: 512Mi
+              PIPELINERUN
+
+              # Turn the TT(/PP( placeholders into real Tekton references.
+              # D holds the bare dollar so the script itself contains no
+              # literal $(...) for ShellCheck (SC2016) to flag.
+              D='$'
+              sed -i "s/TT(/${D}(tasks./g; s/PP(/${D}(params./g" /tmp/pipelinerun.yaml
+
+              # Replace any stale run from a previous test execution.
+              kubectl delete pipelinerun publish-to-oci-e2e --ignore-not-found=true >/dev/null
+
+              echo "INFO: applying nested PipelineRun publish-to-oci-e2e"
+              kubectl apply -f /tmp/pipelinerun.yaml
+
+              echo "INFO: waiting for the nested PipelineRun to finish"
+              STATUS=""
+              for _ in $(seq 1 120); do
+                STATUS="$(kubectl get pipelinerun publish-to-oci-e2e \
+                  -o 'jsonpath={.status.conditions[?(@.type=="Succeeded")].status}')"
+                if [ "$STATUS" == "True" ]; then
+                  echo "INFO: nested PipelineRun succeeded"
+                  exit 0
+                fi
+                if [ "$STATUS" == "False" ]; then
+                  echo "ERROR: nested PipelineRun failed, dumping logs"
+                  tkn pipelinerun logs publish-to-oci-e2e || true
+                  exit 1
+                fi
+                sleep 10
+              done
+              echo "ERROR: timed out waiting for the nested PipelineRun"
+              exit 1

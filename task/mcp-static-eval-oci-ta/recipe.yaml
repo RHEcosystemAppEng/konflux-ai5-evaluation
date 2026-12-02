@@ -4,5 +4,9 @@ add:
   - use-source
 removeWorkspaces:
   - source
+useTAVolumeMount: true
+addTAVolumeMount:
+  - name: workdir
+    mountPath: /var/workdir
 replacements:
   workspaces.source.path: /var/workdir/source
