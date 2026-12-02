@@ -7,6 +7,21 @@ be pre-cloned into the workspace at the `repo-subdir` location (default
 image pull and credential Secrets from the pipeline namespace to the
 ephemeral namespace before deployment.
 
+Charts must not enable `hostNetwork`, define NetworkPolicies, ClusterRoles or
+ClusterRoleBindings, or set the reserved `abevalflow/role` label. The Task
+checks rendered manifests before installation. Helm hooks and CRD installation
+are disabled to prevent bypassing that check.
+Resources with a top-level `items` array must use a Kubernetes List kind.
+Each item must declare its `kind` and `apiVersion`.
+The deployment image must include Python with PyYAML and the executable guard
+at `/opt/deploy_mcp/scripts/policy_guard.py`.
+
+Chart Roles and RoleBindings must stay within the evaluation namespace. A binding
+can grant a Role defined by the chart to a ServiceAccount created by the chart.
+Roles can read ConfigMaps and get specific MCP Secrets listed in `credentials-secrets`.
+When a chart uses RBAC, the target deploy account needs to manage Roles and
+RoleBindings in the evaluation namespace and hold the permissions those Roles grant.
+
 ## Parameters
 
 | name | description | default value | required |

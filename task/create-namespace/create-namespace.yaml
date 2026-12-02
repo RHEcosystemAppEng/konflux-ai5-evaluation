@@ -11,20 +11,49 @@ spec:
     RoleBinding that references the ClusterRole mcp-eval-ephemeral-access.
     That ClusterRole must already exist on the target cluster; it is the
     responsibility of the target cluster maintainers to configure it.
-    Namespace security restrictions are currently disabled. The namespace
-    is named mcp-eval-<run-id> and is intended to be cleaned up by the
-    teardown-namespace task in the finally block.
+    Denies ingress and egress by default, then allows DNS,
+    declared backend destinations, and explicitly scoped evaluation traffic.
+    MCP owners provide backend and optional OpenAPI endpoints. Target cluster
+    maintainers provide LLM and Compass endpoints.
+    The namespace is named mcp-eval-<run-id> and is intended to be
+    cleaned up by the teardown-namespace task in the finally block.
   params:
     - name: pipeline-run-id
       type: string
       default: ""
       description: Pipeline run ID used to generate a unique namespace name; falls back to task run UID if empty
-    - name: backend-endpoints
+    - name: mcp-endpoints
       type: string
-      default: ""
+      default: "mcp-endpoints"
       description: >-
-        Retained for pipeline compatibility. NetworkPolicy restrictions are
-        currently disabled and this parameter is not used.
+        MCP owner's Secret in the Konflux TaskRun namespace with optional
+        backend-endpoints and openapi-endpoints keys.
+    - name: llm-agent-secret
+      type: string
+      default: "mcp-eval-llm-agent"
+      description: >-
+        Maintainer's target-cluster Secret with egress-endpoints for the
+        behavioral agent and judge. An empty name skips the lookup.
+    - name: compass-secret
+      type: string
+      default: "mcp-eval-compass"
+      description: Target-cluster Compass Secret with an egress-endpoints key; empty skips the lookup.
+    - name: secrets-namespace
+      type: string
+      default: "default"
+      description: Namespace of the LLM agent and Compass Secrets on the target cluster.
+    - name: service-port
+      type: string
+      default: "8080"
+      description: MCP pod port allowed from same-namespace conformance and behavioral Jobs.
+    - name: dns-namespace
+      type: string
+      default: "openshift-dns"
+      description: Namespace of the cluster DNS resolver (kube-system on the Kind test cluster).
+    - name: dns-port
+      type: string
+      default: "5353"
+      description: DNS endpoint port for UDP and TCP (53 on the Kind test cluster).
     - name: pipeline-sa-name
       type: string
       default: "mcp-eval-pipeline"
@@ -45,12 +74,213 @@ spec:
   results:
     - name: namespace-name
       description: Name of the created ephemeral namespace
+  volumes:
+    - name: policy-manifests
+      emptyDir: {}
+  stepTemplate:
+    image: registry.redhat.io/openshift4/ose-cli:latest
+    env:
+      - name: KUBECONFIG
+        value: $(workspaces.target-kubeconfig.path)/kubeconfig
+    volumeMounts:
+      - name: policy-manifests
+        mountPath: /tmp/network-policies
   steps:
-    - name: create-and-secure
-      image: registry.redhat.io/openshift4/ose-cli:latest
+    - name: prepare-network-policies
       env:
-        - name: KUBECONFIG
-          value: $(workspaces.target-kubeconfig.path)/kubeconfig
+        - name: BACKEND_ENDPOINTS
+          valueFrom:
+            secretKeyRef:
+              name: $(params.mcp-endpoints)
+              key: backend-endpoints
+              optional: true
+        - name: OPENAPI_ENDPOINTS
+          valueFrom:
+            secretKeyRef:
+              name: $(params.mcp-endpoints)
+              key: openapi-endpoints
+              optional: true
+        - name: LLM_AGENT_SECRET
+          value: $(params.llm-agent-secret)
+        - name: COMPASS_SECRET
+          value: $(params.compass-secret)
+        - name: SECRETS_NAMESPACE
+          value: $(params.secrets-namespace)
+        - name: SERVICE_PORT
+          value: $(params.service-port)
+        - name: EVALUATOR_ROLES
+          value: "[conformance, behavioral]"
+        - name: DNS_NAMESPACE
+          value: $(params.dns-namespace)
+        - name: DNS_PORT
+          value: $(params.dns-port)
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        echo "=== PREPARE NETWORK POLICIES ==="
+
+        for PORT in "$SERVICE_PORT" "$DNS_PORT"; do
+          if [[ ! "$PORT" =~ ^[0-9]{1,5}$ ]] || ((10#$PORT < 1 || 10#$PORT > 65535)); then
+            echo "ERROR: Invalid service or DNS port" >&2
+            exit 1
+          fi
+        done
+        SERVICE_PORT=$((10#$SERVICE_PORT))
+        DNS_PORT=$((10#$DNS_PORT))
+        if [[ ! "$DNS_NAMESPACE" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || ((${#DNS_NAMESPACE} > 63)); then
+          echo "ERROR: Invalid DNS namespace" >&2
+          exit 1
+        fi
+
+        read_target_endpoints() {
+          [ -n "$1" ] || return 0
+          oc get "secret/$1" -n "$SECRETS_NAMESPACE" --ignore-not-found \
+            -o 'jsonpath={.data.egress-endpoints}' | base64 --decode
+        }
+        declare -A ENDPOINT_LISTS=(
+          [BACKEND]="${BACKEND_ENDPOINTS:-}"
+          [OPENAPI]="${OPENAPI_ENDPOINTS:-}"
+        )
+        ENDPOINT_LISTS[LLM]=$(read_target_endpoints "$LLM_AGENT_SECRET")
+        ENDPOINT_LISTS[COMPASS]=$(read_target_endpoints "$COMPASS_SECRET")
+
+        declare -A EGRESS_RULES
+        for GROUP in BACKEND LLM COMPASS OPENAPI; do
+          PARAMETER="${GROUP}_ENDPOINTS"
+          DESTINATIONS="${ENDPOINT_LISTS[$GROUP]}"
+          EGRESS_RULES[$GROUP]=""
+          [ -n "$DESTINATIONS" ] || continue
+          if [[ "$DESTINATIONS" == ,* || "$DESTINATIONS" == *, || "$DESTINATIONS" == *,,* || "$DESTINATIONS" == *$'\n'* ]]; then
+            echo "ERROR: Empty entry or newline in $PARAMETER" >&2
+            exit 1
+          fi
+          IFS=',' read -r -a ENDPOINTS <<< "$DESTINATIONS"
+          for ENDPOINT in "${ENDPOINTS[@]}"; do
+            ENDPOINT=$(printf '%s' "$ENDPOINT" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
+            if [[ ! "$ENDPOINT" =~ ^(([0-9]{1,3}\.){3}[0-9]{1,3}):([0-9]{1,5})$ ]]; then
+              echo "ERROR: $PARAMETER requires IPv4:port" >&2
+              exit 1
+            fi
+            ADDRESS="${BASH_REMATCH[1]}"
+            PORT="${BASH_REMATCH[3]}"
+            IFS='.' read -r -a OCTETS <<< "$ADDRESS"
+            for OCTET in "${OCTETS[@]}"; do
+              if ((10#$OCTET > 255)) || [[ "$OCTET" =~ ^0[0-9]+$ ]]; then
+                echo "ERROR: Invalid IPv4 address in $PARAMETER" >&2
+                exit 1
+              fi
+            done
+            if ((10#$PORT < 1 || 10#$PORT > 65535)); then
+              echo "ERROR: Invalid port in $PARAMETER" >&2
+              exit 1
+            fi
+            printf -v RULE '    - to:\n        - ipBlock:\n            cidr: "%s/32"\n      ports:\n        - protocol: TCP\n          port: %d\n' "$ADDRESS" "$((10#$PORT))"
+            EGRESS_RULES[$GROUP]+="$RULE"
+          done
+        done
+
+        cat <<EOF > /tmp/network-policies/policies.yaml
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata:
+          name: mcp-eval-default-deny
+        spec:
+          podSelector: {}
+          policyTypes: [Ingress, Egress]
+          ingress: []
+          egress: []
+        ---
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata:
+          name: mcp-eval-dns
+        spec:
+          podSelector: {}
+          policyTypes: [Egress]
+          egress:
+            - to:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: $DNS_NAMESPACE
+              ports:
+                - protocol: UDP
+                  port: $DNS_PORT
+                - protocol: TCP
+                  port: $DNS_PORT
+        ---
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata:
+          name: mcp-eval-mcp-ingress
+        spec:
+          podSelector:
+            matchExpressions:
+              - key: abevalflow/role
+                operator: In
+                values: [mcp]
+          policyTypes: [Ingress]
+          ingress:
+            - from:
+                - podSelector:
+                    matchExpressions:
+                      - key: abevalflow/role
+                        operator: In
+                        values: $EVALUATOR_ROLES
+              ports:
+                - protocol: TCP
+                  port: $SERVICE_PORT
+        ---
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata:
+          name: mcp-eval-evaluator-to-mcp
+        spec:
+          podSelector:
+            matchExpressions:
+              - key: abevalflow/role
+                operator: In
+                values: $EVALUATOR_ROLES
+          policyTypes: [Egress]
+          egress:
+            - to:
+                - podSelector:
+                    matchExpressions:
+                      - key: abevalflow/role
+                        operator: In
+                        values: [mcp]
+              ports:
+                - protocol: TCP
+                  port: $SERVICE_PORT
+        EOF
+
+        for GROUP in BACKEND LLM COMPASS OPENAPI; do
+          case "$GROUP" in
+            BACKEND) SELECTOR='operator: In, values: [mcp]' ;;
+            LLM) SELECTOR='operator: In, values: [behavioral]' ;;
+            COMPASS) SELECTOR='operator: In, values: [conformance, publisher]' ;;
+            OPENAPI) SELECTOR='operator: In, values: [conformance]' ;;
+          esac
+          RULES="egress: []"
+          if [ -n "${EGRESS_RULES[$GROUP]}" ]; then
+            RULES=$(printf 'egress:\n%s' "${EGRESS_RULES[$GROUP]}")
+          fi
+          cat <<EOF >> /tmp/network-policies/policies.yaml
+        ---
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata:
+          name: mcp-eval-${GROUP,,}-egress
+        spec:
+          podSelector:
+            matchExpressions:
+              - {key: abevalflow/role, $SELECTOR}
+          policyTypes: [Egress]
+          $RULES
+        EOF
+        done
+
+    - name: create-namespace
+      env:
         - name: PIPELINE_RUN_ID
           value: $(params.pipeline-run-id)
         - name: TASK_RUN_UID
@@ -65,7 +295,7 @@ spec:
         echo "=== CREATE EPHEMERAL NAMESPACE ==="
 
         _ID="${PIPELINE_RUN_ID:-$TASK_RUN_UID}"
-        RUN_ID=$(printf '%s' "$_ID" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g' | cut -c1-40)
+        RUN_ID=$(printf '%s' "$_ID" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g' | cut -c1-40 | sed 's/^-*//;s/-*$//')
         NAMESPACE="mcp-eval-${RUN_ID}"
         LABEL_RUN_ID=$(printf '%s' "$_ID" | sed 's/[^a-zA-Z0-9._-]/_/g' | cut -c1-63)
         echo "Namespace: $NAMESPACE"
@@ -101,6 +331,15 @@ spec:
             namespace: $PIPELINE_SA_NAMESPACE
         EOF
         echo "Granted ephemeral access in namespace"
+
+        printf '%s' "$NAMESPACE" > /tmp/network-policies/namespace
+
+    - name: apply-network-policies
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        NAMESPACE=$(cat /tmp/network-policies/namespace)
+        oc apply -n "$NAMESPACE" -f /tmp/network-policies/policies.yaml
         echo ""
         echo "=== Namespace $NAMESPACE ready ==="
 
