@@ -14,8 +14,8 @@ spec:
     Checks whether a target PR label is present on a specific pull/merge request
     or one associated with a given git commit. Supports both GitHub and GitLab.
     Derives the API endpoint from the git-url host. Returns "true" if the
-    label and optional status match, "false" otherwise. Fails if no request
-    can be selected or the check cannot be completed.
+    label and optional status match, "false" otherwise. Fails if no associated
+    request is found or the check cannot be completed.
   params:
     - name: git-url
       type: string
@@ -80,6 +80,16 @@ spec:
         import urllib.parse
         import urllib.request
 
+        def request_status(item, platform):
+            state = item["state"]
+            valid_states = ("open", "closed") if platform == "github" else ("opened", "closed", "merged", "locked")
+            if state not in valid_states:
+                raise ValueError("Invalid status data on the PR/MR")
+            if platform == "github" and item["merged_at"] is not None:
+                datetime.fromisoformat(item["merged_at"])
+                return "merged"
+            return "open" if state == "opened" else state
+
         status = os.environ["PR_STATUS"]
         if status not in ("", "open", "merged", "closed"):
             sys.exit(f"ERROR: Invalid PR status: {status}")
@@ -132,26 +142,25 @@ spec:
                         raise ValueError("Unexpected pagination host or scheme")
                 if not requests:
                     raise ValueError("No PRs/MRs found for the commit; this Task requires an associated PR/MR")
-                if len(requests) > 1:
-                    item = max(requests, key=lambda item: datetime.fromisoformat(item["created_at"]))
-                    number = item["number" if platform == "github" else "iid"]
-                    print(f"WARNING: Found {len(requests)} PRs/MRs without a PR number; checking only the latest PR/MR {number}", file=sys.stderr)
-                else:
-                    item = requests[0]
-                labels, state = item["labels"], item["state"]
-                valid_states = ("open", "closed") if platform == "github" else ("opened", "closed", "merged", "locked")
-                if not isinstance(labels, list) or state not in valid_states:
-                    raise ValueError("Invalid label or status data on the selected PR/MR")
-                if platform == "github":
-                    labels = [entry["name"] for entry in labels]
-                    if item["merged_at"] is not None:
-                        datetime.fromisoformat(item["merged_at"])
-                        state = "merged"
-                else:
-                    state = "open" if state == "opened" else state
-                if any(not isinstance(name, str) for name in labels):
-                    raise ValueError("Invalid label data on the selected PR/MR")
-                result = label in labels and (not status or state == status)
+                if status and not pr_number:
+                    requests = [item for item in requests if request_status(item, platform) == status]
+                result = False
+                if requests:
+                    if len(requests) > 1:
+                        item = max(requests, key=lambda item: datetime.fromisoformat(item["created_at"]))
+                        number = item["number" if platform == "github" else "iid"]
+                        print(f"WARNING: Found {len(requests)} PRs/MRs without a PR number; checking only the latest PR/MR {number}", file=sys.stderr)
+                    else:
+                        item = requests[0]
+                    state = request_status(item, platform)
+                    labels = item["labels"]
+                    if not isinstance(labels, list):
+                        raise ValueError("Invalid label data on the selected PR/MR")
+                    if platform == "github":
+                        labels = [entry["name"] for entry in labels]
+                    if any(not isinstance(name, str) for name in labels):
+                        raise ValueError("Invalid label data on the selected PR/MR")
+                    result = label in labels and (not status or state == status)
             except Exception as error:
                 sys.exit(f"ERROR: PR/MR lookup failed: {error}")
 
