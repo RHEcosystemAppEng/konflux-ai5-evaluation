@@ -21,6 +21,6 @@ It does not execute plugin-authored scripts.
 The image and report registry credentials use the native build account's linked
 credentials. Results have a 3,500-byte combined budget and fail on overflow.
 
-Build the bundle with `hack/build-and-push-bundles.sh verify-plugin-evidence`.
+Follow the [bundle runbook](../../docs/build-and-update.md) to publish and verify this Task.
 See the sibling `plugin-pipeline/policy/README.md` for policy installation and
 `Design/02-Class-and-Relationship-Diagrams.md` for the versioned result format.

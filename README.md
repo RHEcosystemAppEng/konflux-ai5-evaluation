@@ -7,6 +7,16 @@ Contract integration scenarios, policies, and managed release wiring.
 Task layout, versioning, linting, and integration tests follow `task-repo-shared-ci`.
 [Shared CI setup](SHARED-CI.md)
 
+
+## Start with the job you need to do
+
+| Job | Guide |
+|---|---|
+| Onboard a plugin or author a Tier 2 submission | [Plugin owner guide](https://gitlab.cee.redhat.com/ai5-marketplace/agentic-plugins/-/blob/per-plugin-componnent/docs/native-plugin-publication.md) |
+| Connect a plugin build to the catalog | [Consumer wiring](docs/onboarding.md) |
+| Build or update an evaluator image or Task bundle | [Build and roll out a bundle](docs/build-and-update.md) |
+| Diagnose an EC denial or run a release | [Managed operator runbook](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/RUNBOOK.md) |
+
 ## Build Pipeline
 
 [`plugin-component-build`](pipelines/plugin-component-build/plugin-component-build.yaml)
@@ -20,7 +30,11 @@ Pull requests targeting `main` build a temporary bundle tagged `on-pr-<sha>`.
 Pushes to `main` that change the Pipeline or its publish configuration publish
 a bundle tagged with the commit SHA. Pin that bundle's digest in consumers.
 
-Automatic tier selection uses `check-pr-label` version 0.3.0 or later. With
+Automatic tier selection uses the `tiers` result of `check-pr-label`.
+The rh-sre and Telco examples pin 0.3.0. Version 0.4.0 supports that tier
+selector and the generic label check. Both consumers keep their existing
+Task name and inputs when updating the bundle digest.
+[Check the bundle interface](docs/build-and-update.md#inspect-a-consumers-bundles). With
 `tiers: auto`, the Pipeline looks up labels in the repository specified by
 `git-url`. Set the optional `mirror-source` to the repository URL where the
 PRs or MRs are merged when building from a mirror. Only that repository is
@@ -43,7 +57,7 @@ from its digest-pinned bundle with `resourceKind: pipelinerun`.
 | [aeh-skill-eval](task/aeh-skill-eval/README.md) | 4.0.0 | Evaluate the package, emit schema-2 signed scores and attach complete reports |
 | [verify-plugin-evidence](task/verify-plugin-evidence/README.md) | 1.0.0 | Bind actual image, package inventory, report hashes and score evidence |
 | [collect-plugin-context](task/collect-plugin-context/README.md) | 1.0.0 | Collect ownership, lifecycle and requested Compass observations |
-| [check-pr-label](task/check-pr-label/README.md) | 0.3.0 | Select optional Tier 2 from the `evaluate` label on a GitHub PR or GitLab MR, including mirrored builds |
+| [check-pr-label](task/check-pr-label/README.md) | 0.4.0 | Check a PR or MR for a label, or resolve plugin evaluation tiers. |
 | [parse-snapshot](task/parse-snapshot/README.md) | 0.1.0 | Parses a Konflux Snapshot JSON to extract component image, git URL, revision, and name |
 | [create-namespace](task/create-namespace/README.md) | 0.1.0 | Creates an ephemeral namespace on a remote cluster for MCP server evaluation |
 | [deploy-mcp](task/deploy-mcp/README.md) | 0.1.0 | Deploys an MCP server into the ephemeral namespace via Helm chart |

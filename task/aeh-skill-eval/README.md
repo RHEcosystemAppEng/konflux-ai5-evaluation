@@ -7,6 +7,8 @@ PostgreSQL and S3 persistence are supported. Compass publication belongs in
 post-build integration after attestation verification. Separate pipeline runs may run
 concurrently. An empty list is a successful no-op.
 
+When upgrading from 3.1.0, remove `compass` from `persist` and drop the evaluator's `compass-secret` and `compass-token-key` inputs. The post-build publisher receives its own credentials. [Inspect the consuming bundle](../../docs/build-and-update.md#inspect-a-consumers-bundles)
+
 ## Steps
 
 1. Retrieve the trusted source artifact once.
@@ -67,6 +69,10 @@ newer is required; pin it by digest in consuming pipelines.
 | `command-timeout` | `7200` | Timeout in seconds for each external AEH command. |
 | `timeout-retries` | `1` | Additional attempts for a timed-out AEH arm; 0-5, never retry verdict failures. |
 | `fail-on-non-success` | `true` | Fail after emission when static or required-publication gates fail. |
+
+### Model configuration in v5.2
+
+The evaluator reads trial and LLM judge models and effort from the submission's control and treatment YAML. Leave the Task's model overrides empty to use those settings. The reference rh-sre push uses `llm-model` for GLM advisory reviews and configures DeepSeek separately for Tier 2 trials and judges. [Consumer wiring and image pins](../../docs/onboarding.md#1-inspect-the-actual-consumer)
 
 ## Results and workspaces
 

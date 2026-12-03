@@ -19,6 +19,6 @@ approved Compass endpoint, coverage, source/image binding and the market's
 observation-age limit. A successful collection does not itself qualify a plugin.
 
 Results have a 3,500-byte combined budget and fail explicitly on overflow.
-Build the bundle with `hack/build-and-push-bundles.sh collect-plugin-context`.
+Follow the [bundle runbook](../../docs/build-and-update.md) to publish and verify this Task.
 The runtime is the sibling `plugin-pipeline` component tools image; see its
 policy/architecture documentation for enforcement and the versioned format.
