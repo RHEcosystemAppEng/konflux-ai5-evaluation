@@ -33,7 +33,7 @@ See [What is evaluated](#what-is-evaluated) for what each evaluation checks.
 | Tier | Task | Needs deployed server | Uses LLM | Checks |
 |------|------|-----------------------|----------|--------|
 | Static | `mcp-static-eval-oci-ta` | No | No | Secrets in source (gitleaks), user-code execution (semgrep), license compliance (licensee) |
-| Conformance | `mcp-conformance-eval` | Yes | No | HTTP transport, MCP protocol, schema conformance, tool annotations, rate limiting, response size limit, timeouts, OpenAPI conformance; tool schema and OAuth scope match, read from Compass |
+| Conformance | `mcp-conformance-eval` | Yes | No | HTTP transport, MCP protocol, schema conformance, tool annotations, rate limiting, OpenAPI conformance |
 | Behavioral | `mcp-behavioral-eval` | Yes | Yes | Tool correctness, edge-case handling, sensitive-data redaction |
 
 ## Prerequisites

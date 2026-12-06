@@ -207,7 +207,7 @@ subjects:
 |--------|------|----------|---------|
 | `mcp-eval-llm-agent` | `openai-api-key`, `openai-base-url`, `anthropic-api-key`, `anthropic-base-url`, `model-name` | For behavioral eval | LLM that runs the evaluation scenarios (fill only the active provider) |
 | `mcp-eval-llm-judge` | `openai-api-key`, `openai-base-url`, `anthropic-api-key`, `anthropic-base-url`, `model-name` | For behavioral eval | LLM that judges the scenario results. Currently only `model-name` is used; the API keys and base URLs are inherited from the agent Secret |
-| `mcp-eval-compass` | `api-key`, `compass-url`, `entity-ref` | For Compass publishing | Compass access for reading checks and publishing results. Without it, Compass-consumed checks report `not_evaluated` |
+| `mcp-eval-compass` | `api-key`, `compass-url`, `entity-ref` | For Compass publishing | Compass access for publishing results |
 | `mcp-eval-ca` | `ca.crt` | Optional | Private CA for internal endpoints; otherwise system CAs are used |
 
 #### Example: create the Secrets
