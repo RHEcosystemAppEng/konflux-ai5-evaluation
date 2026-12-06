@@ -68,15 +68,16 @@ class LabelCheckTests(unittest.TestCase):
             ("merged matching", [{"state": "merged", "labels": ["evaluate"]}], "true"),
             ("later merged matching", [{"iid": 16, "created_at": "2026-11-14T10:00:00Z", "state": "opened", "labels": ["other"]},
                                        {"iid": 17, "created_at": "2026-11-15T10:00:00Z", "state": "merged", "labels": ["evaluate"]}], "true"),
-            ("open matching", [{"state": "opened", "labels": ["evaluate"]}], "false"),
-            ("closed matching", [{"state": "closed", "labels": ["evaluate"]}], "false"),
+            ("open matching", [{"state": "opened", "labels": ["evaluate"]}], None),
+            ("closed matching", [{"state": "closed", "labels": ["evaluate"]}], None),
             ("merged wrong label", [{"state": "merged", "labels": ["other"]}], "false"),
             ("separate matching fields", [{"iid": 16, "created_at": "2026-11-14T10:00:00Z", "state": "opened", "labels": ["evaluate"]},
                                           {"iid": 17, "created_at": "2026-11-15T10:00:00Z", "state": "merged", "labels": []}], "false"),
         ]
         for name, fixture, expected in cases:
             with self.subTest(name=name):
-                result, lookup = self.run_case(fixture)
+                result, lookup = self.run_case(fixture, expect_failure=expected is None,
+                    expected_error="No associated PR/MR matches the requested status: merged")
                 self.assertEqual(result, expected)
                 self.assertEqual(lookup.call_args.args[0].full_url,
                                  "https://gitlab.example.com/api/v4/projects/group%2Fsub%2Frepo/repository/commits/deadbeef/merge_requests")
@@ -94,15 +95,17 @@ class LabelCheckTests(unittest.TestCase):
         cases = [
             ("github.com", "merged", "closed", "2026-11-09", "true"),
             ("github.com", "open", "open", None, "true"),
-            ("github.com", "merged", "open", None, "false"),
-            ("github.com", "closed", "closed", "2026-11-09", "false"),
+            ("github.com", "merged", "open", None, None),
+            ("github.com", "closed", "closed", "2026-11-09", None),
             ("github.com", "closed", "closed", None, "true"),
             ("github.example.com", "merged", "closed", "2026-11-09", "true"),
         ]
         for host, status, state, merged, expected in cases:
             with self.subTest(host=host, status=status, state=state, merged=merged):
                 result, lookup = self.run_case([{"state": state, "merged_at": merged,
-                                                "labels": [{"name": "evaluate"}]}], host=host, status=status)
+                                                "labels": [{"name": "evaluate"}]}], host=host, status=status,
+                    expect_failure=expected is None,
+                    expected_error=f"No associated PR/MR matches the requested status: {status}")
                 self.assertEqual(result, expected)
                 api = "https://api.github.com" if host == "github.com" else "https://github.example.com/api/v3"
                 self.assertEqual(lookup.call_args.args[0].full_url,
@@ -164,7 +167,8 @@ class LabelCheckTests(unittest.TestCase):
             with self.subTest(host=host):
                 fixture = {"state": "merged", "labels": ["evaluate"]} if "gitlab" in host else {
                     "state": "closed", "merged_at": "2026-11-09", "labels": [{"name": "evaluate"}]}
-                _, lookup = self.run_case(fixture, host=host, context_pr_number="99")
+                value, lookup = self.run_case(fixture, host=host, status="open", context_pr_number="99")
+                self.assertEqual(value, "true")
                 lookup.assert_called_once()
                 self.assertTrue(lookup.call_args.args[0].full_url.endswith(path))
 
@@ -180,16 +184,17 @@ class LabelCheckTests(unittest.TestCase):
                     lookup.assert_called_once()
                     self.assertTrue(lookup.call_args.args[0].full_url.endswith(path))
 
-    def test_direct_label_and_status_filtering(self):
+    def test_direct_lookup_ignores_status(self):
         cases = [
             ("open", "", ["evaluate"], "true"),
             ("open", "open", ["evaluate"], "true"),
-            ("open", "merged", ["evaluate"], "false"),
+            ("open", "merged", ["evaluate"], "true"),
             ("merged", "merged", ["evaluate"], "true"),
-            ("merged", "closed", ["evaluate"], "false"),
+            ("merged", "closed", ["evaluate"], "true"),
             ("closed", "closed", ["evaluate"], "true"),
             ("merged", "merged", ["other"], "false"),
             ("merged", "merged", [], "false"),
+            ("open", "merged", [], "false"),
         ]
         for host in ("github.com", "gitlab.example.com"):
             for state, status, labels, expected in cases:
@@ -200,8 +205,16 @@ class LabelCheckTests(unittest.TestCase):
                                    "labels": [{"name": label} for label in labels]}
                     else:
                         fixture = {"state": "opened" if state == "open" else state, "labels": labels}
-                    result, _ = self.run_case(fixture, host=host, status=status, pr_number="17")
+                    result, lookup = self.run_case(fixture, host=host, status=status, pr_number="17")
                     self.assertEqual(result, expected)
+                    lookup.assert_called_once()
+
+    def test_direct_lookup_requires_only_label_data(self):
+        for host in ("github.com", "gitlab.example.com"):
+            with self.subTest(host=host):
+                labels = [{"name": "evaluate"}] if "github" in host else ["evaluate"]
+                result, _ = self.run_case({"labels": labels}, host=host, status="unused", pr_number="17")
+                self.assertEqual(result, "true")
 
     def test_direct_failure_does_not_fall_back(self):
         errors = [urllib.error.URLError("fixture connection refused"),
@@ -226,16 +239,20 @@ class LabelCheckTests(unittest.TestCase):
     def test_invalid_response_fails(self):
         for host in ("github.com", "gitlab.example.com"):
             merged = {"state": "closed", "merged_at": "2026-11-09"} if "github" in host else {"state": "merged"}
-            invalid_items = [{}, merged, {"labels": []}, {"state": "invalid", "labels": []}]
+            invalid_items = [{}, merged]
             invalid_items += [dict(merged, labels=labels) for labels in (None, "evaluate", [None])]
+            invalid_status_items = [{"labels": []}, {"state": "invalid", "labels": []}]
             if "github" in host:
-                invalid_items += [{"state": "invalid", "merged_at": "2026-11-09", "labels": []},
+                invalid_status_items += [{"state": "invalid", "merged_at": "2026-11-09", "labels": []},
                                   {"state": "closed", "merged_at": False, "labels": [{"name": "evaluate"}]},
                                   {"state": "closed", "merged_at": "", "labels": []}]
             for item in invalid_items:
                 for number, fixture in (("17", item), ("", [item])):
                     with self.subTest(host=host, fixture=fixture, pr_number=number):
                         self.run_case(fixture, host=host, pr_number=number, expect_failure=True)
+            for item in invalid_status_items:
+                with self.subTest(host=host, fixture=item):
+                    self.run_case([item], host=host, expect_failure=True)
             for number, fixture in (("17", []), ("17", None), ("", {}), ("", [None])):
                 with self.subTest(host=host, fixture=fixture, pr_number=number):
                     self.run_case(fixture, host=host, pr_number=number, expect_failure=True)
@@ -246,7 +263,7 @@ class LabelCheckTests(unittest.TestCase):
                     ("", False, True, "false"), ("merged", False, True, "false"),
                     ("merged", True, False, "true"), ("", True, False, "true"),
                     ("merged", True, True, "true"), ("open", True, False, "true"),
-                    ("open", True, True, "false"), ("closed", True, False, "false")):
+                    ("open", True, True, None), ("closed", True, False, None)):
                 older = {"created_at": "2026-11-14T10:00:00Z", "updated_at": "2026-11-16T10:00:00Z"}
                 newer = {"created_at": "2026-11-15T10:00:00Z", "updated_at": "2026-11-15T10:00:00Z"}
                 if "github" in host:
@@ -261,6 +278,8 @@ class LabelCheckTests(unittest.TestCase):
                 for fixtures in ([older, newer], [newer, older]):
                     with self.subTest(host=host, status=status, fixtures=fixtures):
                         value, lookup = self.run_case(fixtures, host=host, status=status,
+                            expect_failure=expected is None,
+                            expected_error=f"No associated PR/MR matches the requested status: {status}",
                             warning=("Found 2 PRs/MRs without a PR number; checking only the latest PR/MR 17"
                                      if not status or (newest_is_merged and status == "merged") else None))
                         self.assertEqual(value, expected)
