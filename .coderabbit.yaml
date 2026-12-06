@@ -89,10 +89,10 @@ reviews:
         steps that read or write the source directory without the workdir
         volume mount, and steps that run before use-trusted-artifact.
 
-    - path: "task/*/*.yaml"
+    - path: "task/!(*-oci-ta)/*.yaml"
       instructions: >-
         Tekton Task (tekton.dev/v1). If this task has an -oci-ta sibling
-        (task/<name>-oci-ta/ with a recipe.yaml), flag changes that the
+        (task/NAME-oci-ta/ with a recipe.yaml), flag changes that the
         recipe may not translate: hardcoded $(workspaces.source.path)
         usages, new steps touching the source directory, or step ordering
         that conflicts with use-trusted-artifact; and remind the author to
@@ -108,11 +108,18 @@ reviews:
         by .ta-ignore.yaml or have an -oci-ta sibling. Report correctness,
         security and contract breaks; skip wording nits.
 
-    - path: "task/*/CHANGELOG.md"
+    - path: "task/!(*-oci-ta)/CHANGELOG.md"
       instructions: >-
         Must have a new entry whenever the task YAML changes, with a version
         matching the task's app.kubernetes.io/version label. Do not nitpick
         prose.
+
+    - path: "task/*-oci-ta/CHANGELOG.md"
+      instructions: >-
+        Written by hand, not generated. Needs an entry when the behavior of
+        the -oci-ta variant changes, whether from a base task change or a
+        recipe.yaml change, with a version matching the task's
+        app.kubernetes.io/version label. Do not nitpick prose.
 
     - path: "task/*/README.md"
       instructions: >-
