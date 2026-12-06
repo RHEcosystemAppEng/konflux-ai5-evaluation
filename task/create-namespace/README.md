@@ -36,7 +36,7 @@ labeled `abevalflow/type=mcp-eval`.
 | service-port | MCP pod port allowed from evaluator Jobs; match deploy-mcp | `8080` | false |
 | dns-namespace | Namespace of the cluster DNS resolver | `openshift-dns` | false |
 | dns-port | UDP/TCP DNS endpoint port, after Service translation | `5353` | false |
-| pipeline-sa-name | ServiceAccount name to grant access in ephemeral namespace | `mcp-eval-pipeline` | false |
+| pipeline-sa-name | ServiceAccount name to grant access in ephemeral namespace | `mcp-eval-pipeline-sa` | false |
 | pipeline-sa-namespace | Namespace of the pipeline ServiceAccount | `default` | false |
 
 ## Results
