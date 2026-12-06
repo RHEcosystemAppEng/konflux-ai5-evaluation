@@ -26,7 +26,7 @@ spec:
       description: MCP eval image with the scanners (gitleaks, semgrep, licensee)
         and the static evaluation scripts.
       type: string
-      default: quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1.1
+      default: quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1
     - name: source-subdir
       description: Subdirectory within the workspace where the MCP server
         repository is cloned (relative to the workspace root). Use "." for

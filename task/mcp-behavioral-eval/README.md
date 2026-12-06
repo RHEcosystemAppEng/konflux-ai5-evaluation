@@ -16,7 +16,7 @@ configurable task suites.
 | llm-agent-secret | Secret name for LLM agent credentials | `mcp-eval-llm-agent` | false |
 | llm-judge-secret | Secret name for judge LLM model | `mcp-eval-llm-judge` | false |
 | llm-ca-secret | Secret name for CA cert bundle for internal LLM endpoints | `mcp-eval-ca` | false |
-| mcp-eval-image | MCP eval image with mcpchecker and pipeline code | `quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1.1` | false |
+| mcp-eval-image | MCP eval image with mcpchecker and pipeline code | `quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1` | false |
 | mcp-path | URL path suffix for MCP Streamable HTTP endpoint | `/mcp` | false |
 | job-template | Relative path to the Kubernetes Job template (from task directory) | `templates/mcp-behavioral-eval-job.yaml` | false |
 | suites-dir | Relative path to the mcpchecker task suites directory (from task directory) | `suites/default` | false |
@@ -60,7 +60,7 @@ ephemeral evaluation namespace.
     - name: name
       value: mcp-behavioral-eval
     - name: bundle
-      value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-behavioral-eval:0.1.0@sha256:8352e788043e7ecbf9248542bf269b5685e6abfd8ca657f662d9b5dbcf431642"
+      value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-behavioral-eval:0.1.0@sha256:5eef0adf2d0e85e0b27d2781822b8a56a6cf5005b560a888f8310becb45ec7e4"
     - name: kind
       value: task
   params:

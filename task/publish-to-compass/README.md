@@ -11,7 +11,7 @@ mode.
 
 | name | description | default value | required |
 |---|---|---|---|
-| mcp-eval-image | Image containing the publisher code and Job template | `quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1.1` | false |
+| mcp-eval-image | Image containing the publisher code and Job template | `quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1` | false |
 | facts-dir | Workspace-relative directory containing fact payload JSON files | `facts` | false |
 | namespace-name | Ephemeral namespace on the target cluster | | true |
 | compass-secret | Secret containing `api-key`, `compass-url`, and `entity-ref` | `mcp-eval-compass` | false |
@@ -51,7 +51,7 @@ mode.
     - name: name
       value: publish-to-compass
     - name: bundle
-      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/publish-to-compass:0.1.0@sha256:0c5b0b38b69e3384ad94adbf780ec5aec17245dd8db988c0de5fbd0cb3b71d58
+      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/publish-to-compass:0.1.0@sha256:94922435eca09cc855d1c455d2206cf253ff195a86a77ceb7eaa82b8d0e2f3b4
     - name: kind
       value: task
   params:

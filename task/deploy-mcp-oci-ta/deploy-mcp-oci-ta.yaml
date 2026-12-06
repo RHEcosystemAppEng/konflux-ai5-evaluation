@@ -53,7 +53,7 @@ spec:
       description: MCP eval image with Helm, tar, and pipeline tooling baked
         in. Used for the Helm deployment step.
       type: string
-      default: quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1.1
+      default: quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1
     - name: namespace-name
       description: Ephemeral namespace to deploy into
       type: string

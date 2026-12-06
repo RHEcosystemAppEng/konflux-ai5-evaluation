@@ -12,7 +12,7 @@ fact files with `factRef` and check data. This task does not contact Compass.
 
 | name | description | default value | required |
 |---|---|---|---|
-| mcp-eval-image | MCP evaluation image containing the fact generator and schemas | `quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1.1` | false |
+| mcp-eval-image | MCP evaluation image containing the fact generator and schemas | `quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1` | false |
 | summary-dir | Workspace-relative directory containing phase summary JSON files | `reports` | false |
 | facts-dir | Workspace-relative output directory for generated fact JSON files | `facts` | false |
 | component-name | Component name for the Compass entity ref (e.g. my-mcp-server) | | true |
@@ -45,7 +45,7 @@ This task does not read Secrets.
     - name: name
       value: generate-compass-facts
     - name: bundle
-      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/generate-compass-facts:0.1.0@sha256:dcd2fbb53956d5673fb1424ecca3d5fbf3c10e7323fbc002fe06afce3a3cedfe
+      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/generate-compass-facts:0.1.0@sha256:5692cee6dec5d55004698cbcbcbdefff007a6c029704e1045381c15f3c7cf293
     - name: kind
       value: task
   params:

@@ -13,7 +13,7 @@ ephemeral namespace before deployment.
 |---|---|---|---|
 | namespace-name | Ephemeral namespace to deploy into | | true |
 | component-image | Built container image from Konflux Snapshot | | true |
-| mcp-eval-image | MCP eval image with Helm and pipeline tooling | `quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1.1` | false |
+| mcp-eval-image | MCP eval image with Helm and pipeline tooling | `quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1` | false |
 | repo-subdir | Subdirectory in workspace for the cloned MCP server repo | `mcp-server-repo` | false |
 | service-name | K8s Service name for the deployed MCP server | `mcp-server` | false |
 | service-port | Port the MCP server listens on | `8080` | false |
@@ -71,7 +71,7 @@ a Trusted Artifact.
     - name: name
       value: deploy-mcp
     - name: bundle
-      value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/deploy-mcp:0.1.0@sha256:c9427ea7085646fe95296bd1357198ece30ab9855d4f93f9db8c5694c7823235"
+      value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/deploy-mcp:0.1.0@sha256:280465d8a908a0e04c94a573d05e08e8dbe636db0af6a9293c3b1e3910422a3e"
     - name: kind
       value: task
   params:

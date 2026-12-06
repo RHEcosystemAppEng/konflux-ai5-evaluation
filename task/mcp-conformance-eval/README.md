@@ -9,7 +9,7 @@ probes as a Kubernetes Job on the target cluster.
 
 | name | description | default value | required |
 |---|---|---|---|
-| mcp-eval-image | MCP eval image with probe dependencies | `quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1.1` | false |
+| mcp-eval-image | MCP eval image with probe dependencies | `quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1` | false |
 | namespace-name | Ephemeral namespace where MCP server is deployed | | true |
 | service-name | K8s Service name of deployed MCP server | `mcp-server` | false |
 | service-port | Port MCP server listens on | `8080` | false |
@@ -35,9 +35,6 @@ probes as a Kubernetes Job on the target cluster.
 
 ## Usage
 
-Pin the Task bundle and the MCP evaluation image that contains the updated
-probe Job template and the six direct checks.
-
 ```yaml
 - name: mcp-conformance-eval
   runAfter: [wait-ready]
@@ -47,12 +44,10 @@ probe Job template and the six direct checks.
     - name: name
       value: mcp-conformance-eval
     - name: bundle
-      value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-conformance-eval:0.1.0@sha256:<task-bundle-digest>"
+      value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-conformance-eval:0.1.0@sha256:edd24539f1a7879e6c46826a8b12f53db8ab682f484e34075f99c5cb4c76a43b"
     - name: kind
       value: task
   params:
-  - name: mcp-eval-image
-    value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval@sha256:<mcp-image-digest>"
   - name: namespace-name
     value: $(tasks.create-namespace.results.namespace-name)
   workspaces:
