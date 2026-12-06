@@ -8,7 +8,7 @@ Intended to be cleaned up by
 
 ## Prerequisites
 
-The ClusterRole `mcp-eval-ephemeral-access` **must already exist** on the
+The ClusterRole `mcp-eval-ephemeral-access-cr` **must already exist** on the
 target cluster before this task runs. The RoleBinding created by this task
 references it; `oc apply` will not create the ClusterRole automatically and
 the step will fail if it is missing.
@@ -23,7 +23,7 @@ namespace.
 |---|---|---|---|
 | pipeline-run-id | Pipeline run ID, used to generate a unique namespace name | | true |
 | backend-endpoints | Retained for compatibility, not used | `""` | false |
-| pipeline-sa-name | ServiceAccount name to grant access in ephemeral namespace | `mcp-eval-pipeline` | false |
+| pipeline-sa-name | ServiceAccount name to grant access in ephemeral namespace | `mcp-eval-pipeline-sa` | false |
 | pipeline-sa-namespace | Namespace of the pipeline ServiceAccount | `default` | false |
 
 ## Results
