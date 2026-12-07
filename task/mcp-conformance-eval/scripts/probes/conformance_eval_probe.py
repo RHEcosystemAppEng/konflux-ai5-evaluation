@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import argparse
 import logging
+import os
 import sys
 import time
 from pathlib import Path
@@ -40,7 +41,9 @@ def main() -> int:
     args = parser.parse_args()
 
     start = time.monotonic()
-    outcomes = probe_all(args.server_url, timeout=args.timeout, openapi_url=args.openapi_url)
+    deadline = os.environ.get("MCP_PROBE_DEADLINE")
+    probe_deadline = start + float(deadline) - time.time() if deadline else None
+    outcomes = probe_all(args.server_url, timeout=args.timeout, openapi_url=args.openapi_url, probe_deadline=probe_deadline)
     for outcome in outcomes:
         write_check_result(args.reports_dir, outcome)
     logger.info("Conformance probe complete: %d checks in %.1fs", len(outcomes), time.monotonic() - start)

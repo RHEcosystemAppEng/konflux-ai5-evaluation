@@ -27,6 +27,7 @@ from abevalflow.gates.base import Finding, GateMode, GateResult, GateType, Sever
 from abevalflow.observability.decorators import timed_gate
 from abevalflow.schemas import GatePolicy
 
+from ..helpers import result_filename
 from ..types import STATUS_FAIL, STATUS_NOT_EVALUATED, STATUS_PASS
 
 logger = logging.getLogger(__name__)
@@ -51,7 +52,7 @@ class ConformanceEvalGate:
 
     def __init__(self, check: str) -> None:
         self.check = check
-        self.result_filename = f"{check}-check.json"
+        self.result_filename = result_filename(check)
 
     def _result(
         self,

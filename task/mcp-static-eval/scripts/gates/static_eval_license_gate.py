@@ -19,16 +19,6 @@ from abevalflow.gates.security.base import SecurityGate
 from abevalflow.observability.decorators import timed_gate
 from abevalflow.schemas import GatePolicy
 
-# Approved SPDX license identifiers for the top-level declared license.
-# Compared case-insensitively (see static_eval_license_scan.py::evaluate_licenses).
-DEFAULT_ALLOWED_LICENSES: tuple[str, ...] = (
-    "apache-2.0",
-    "mit",
-    "bsd-2-clause",
-    "bsd-3-clause",
-)
-
-
 class LicenseGate(SecurityGate):
     """Top-level declared-license allow-list gate (licensee-backed)."""
 
