@@ -14,8 +14,10 @@ spec:
     Credentials are mounted from OCP Secrets, never committed to git.
     The deployed service is accessible at <service-name>:<service-port>
     within the namespace. Helm hooks and CRD installation are disabled.
-    Charts cannot install NetworkPolicies or role bindings, or claim the
-    reserved abevalflow/role label used by trusted evaluation Jobs.
+    Charts cannot enable host networking or install NetworkPolicies or cluster-wide
+    roles and bindings. Chart Roles can grant approved reads to chart ServiceAccounts
+    within the evaluation namespace. The Task assigns the reserved abevalflow/role=mcp
+    label to chart Pods.
   params:
     - name: namespace-name
       type: string
@@ -158,6 +160,8 @@ spec:
       image: $(params.mcp-eval-image)
       imagePullPolicy: Always
       env:
+        - name: TASK_NAME
+          value: $(context.task.name)
         - name: KUBECONFIG
           value: $(workspaces.target-kubeconfig.path)/kubeconfig
         - name: NAMESPACE
@@ -182,6 +186,8 @@ spec:
           value: $(params.image-pull-secret)
         - name: IMAGE_PULL_SECRET_HELM_KEY
           value: $(params.image-pull-secret-helm-key)
+        - name: CREDENTIALS_SECRETS
+          value: $(params.credentials-secrets)
       script: |
         #!/usr/bin/env bash
         set -euo pipefail
@@ -229,39 +235,9 @@ spec:
 
         # Validate the manifests Helm will actually install, including Lists.
         # Hooks bypass Helm 3 post-renderers, so disable them and CRD installation.
-        command -v python3 >/dev/null && python3 -c 'import yaml' 2>/dev/null \
-          || { echo "ERROR: deploy image needs python3 + PyYAML for the policy guard" >&2; exit 1; }
-        POLICY_GUARD=$(mktemp)
-        trap 'rm -f "$POLICY_GUARD"' EXIT
-        cat > "$POLICY_GUARD" <<'PY'
-        #!/usr/bin/env python3
-        import sys
-        import yaml
-
-        manifest = sys.stdin.read()
-        forbidden = {"NetworkPolicy", "RoleBinding", "ClusterRoleBinding"}
-
-        def validate(value):
-            if isinstance(value, dict):
-                if value.get("kind") in forbidden:
-                    raise ValueError("chart must not manage NetworkPolicies or role bindings")
-                metadata = value.get("metadata") or {}
-                if isinstance(metadata, dict) and "abevalflow/role" in (metadata.get("labels") or {}):
-                    raise ValueError("chart must not set the reserved abevalflow/role label")
-                for child in value.values():
-                    validate(child)
-            elif isinstance(value, list):
-                for child in value:
-                    validate(child)
-
-        try:
-            for document in yaml.safe_load_all(manifest):
-                validate(document)
-        except (ValueError, yaml.YAMLError) as error:
-            sys.exit(f"Unsafe MCP chart: {error}")
-        sys.stdout.write(manifest)
-        PY
-        chmod 700 "$POLICY_GUARD"
+        TASK_NAME_NO_TA="${TASK_NAME%-oci-ta}"
+        TASK_MODULE="${TASK_NAME_NO_TA//-/_}"
+        POLICY_GUARD="/opt/${TASK_MODULE}/scripts/policy_guard.py"
 
         echo "Deploying Helm release: $RELEASE_NAME"
         helm upgrade --install "$RELEASE_NAME" "$HELM_CHART" \

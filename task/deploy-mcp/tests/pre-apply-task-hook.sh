@@ -4,7 +4,23 @@
 # resources inside them. Also grants secret read access in the test namespace.
 set -e
 
+TASK_COPY="$1"
 TEST_NS="$2"
+TASK_DIR="$(dirname -- "${BASH_SOURCE[0]}")/.."
+
+kubectl apply -n "$TEST_NS" -f "$TASK_DIR/../create-namespace/create-namespace.yaml"
+
+# Test the guard from the checkout before the evaluation image is rebuilt.
+kubectl create configmap deploy-mcp-policy-guard -n "$TEST_NS" \
+  --from-file=policy_guard.py="$TASK_DIR/scripts/policy_guard.py" \
+  --from-file=test_policy_guard.py="$TASK_DIR/tests/test_policy_guard.py" --dry-run=client -o yaml \
+  | kubectl apply -n "$TEST_NS" -f -
+yq -i '
+  .spec.volumes += [{"name": "policy-guard", "configMap": {
+    "name": "deploy-mcp-policy-guard", "defaultMode": 365}}] |
+  (.spec.steps[] | select(.name == "deploy-helm").volumeMounts) += [{
+    "name": "policy-guard", "mountPath": "/opt/deploy_mcp/scripts", "readOnly": true}]
+' "$TASK_COPY"
 
 kubectl apply -f - <<'EOF'
 apiVersion: rbac.authorization.k8s.io/v1
@@ -91,6 +107,9 @@ kind: ClusterRole
 metadata:
   name: mcp-eval-ephemeral-access
 rules:
+  - apiGroups: ["rbac.authorization.k8s.io"]
+    resources: ["roles"]
+    verbs: ["get", "create", "update", "patch", "delete"]
   - apiGroups: [""]
     resources: ["pods", "services", "configmaps", "serviceaccounts", "persistentvolumeclaims"]
     verbs: ["get", "list", "create", "update", "patch", "delete"]
@@ -100,6 +119,12 @@ rules:
   - apiGroups: ["apps"]
     resources: ["deployments", "statefulsets", "replicasets"]
     verbs: ["get", "list", "create", "update", "patch", "delete"]
+  - apiGroups: ["apps"]
+    resources: ["deployments"]
+    verbs: ["watch"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["watch"]
   - apiGroups: ["batch"]
     resources: ["jobs"]
     verbs: ["get", "list", "create", "delete"]
