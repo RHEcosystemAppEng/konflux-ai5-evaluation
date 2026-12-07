@@ -216,9 +216,7 @@ spec:
         echo "Created ConfigMap '$CONFIGMAP_NAME'"
 
         # Apply the Job
-        oc patch --local -f "$(workspaces.reports.path)/compass-publish-job.yaml" \
-          --type=merge -p '{"spec":{"template":{"metadata":{"labels":{"abevalflow/role":"publisher"}}}}}' -o yaml \
-          | oc apply --namespace="$NAMESPACE" -f -
+        oc apply -f "$(workspaces.reports.path)/compass-publish-job.yaml" --namespace="$NAMESPACE"
 
         # Wait for completion
         DEADLINE=$((SECONDS + JOB_TIMEOUT))

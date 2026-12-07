@@ -50,6 +50,9 @@ RUN chmod +x /usr/local/bin/mcpchecker
 COPY task/mcp-static-eval/__init__.py /opt/mcp_static_eval/__init__.py
 COPY task/mcp-static-eval/scripts     /opt/mcp_static_eval/scripts
 
+# deploy-mcp → deploy_mcp
+COPY task/deploy-mcp/scripts /opt/deploy_mcp/scripts
+
 # mcp-conformance-eval → mcp_conformance_eval
 COPY task/mcp-conformance-eval/__init__.py /opt/mcp_conformance_eval/__init__.py
 COPY task/mcp-conformance-eval/scripts     /opt/mcp_conformance_eval/scripts

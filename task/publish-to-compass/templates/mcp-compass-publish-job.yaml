@@ -7,6 +7,9 @@ spec:
   backoffLimit: 0
   activeDeadlineSeconds: ${JOB_TIMEOUT}
   template:
+    metadata:
+      labels:
+        abevalflow/role: publisher
     spec:
       restartPolicy: Never
       volumes:
