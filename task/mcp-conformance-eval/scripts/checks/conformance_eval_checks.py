@@ -13,8 +13,12 @@ import json
 import logging
 from urllib.parse import urlsplit, urlunsplit
 
+from jsonschema import Draft202012Validator
+from jsonschema.exceptions import SchemaError
+from jsonschema.validators import validator_for
+
 from ..helpers import make_finding
-from ..mcp_client import MCPClient, MCPConnectionError, RpcResponse
+from ..mcp_client import MCPClient, MCPConnectionError, ProbeDeadlineExceeded, RpcResponse, tools_list_error
 from ..types import (
     STATUS_FAIL,
     STATUS_NOT_EVALUATED,
@@ -58,7 +62,13 @@ def check_http_support(client: MCPClient, init: RpcResponse) -> CheckOutcome:
     return CheckOutcome("http-support", STATUS_PASS, f"Server responded over HTTP (content-type: {init.content_type}).")
 
 
-def check_protocol_compliance(client: MCPClient, init: RpcResponse) -> CheckOutcome:
+def _initialized_notification_accepted(response: RpcResponse | None) -> bool:
+    return response is not None and response.status_code == 202 and not response.notification_body_present
+
+
+def check_protocol_compliance(
+    client: MCPClient, init: RpcResponse, initialized: RpcResponse | None, *, notification_error: str = ""
+) -> CheckOutcome:
     """initialize result, capability negotiation, JSON-RPC 2.0 correctness."""
     findings = []
     msg = init.message if isinstance(init.message, dict) else {}
@@ -83,19 +93,60 @@ def check_protocol_compliance(client: MCPClient, init: RpcResponse) -> CheckOutc
     result = msg.get("result", {}) if isinstance(msg.get("result"), dict) else {}
     for required in ("protocolVersion", "capabilities", "serverInfo"):
         if required not in result:
+            message = f"InitializeResult missing '{required}' (capability negotiation)"
+        elif required in ("capabilities", "serverInfo") and not isinstance(result[required], dict):
+            message = f"InitializeResult field '{required}' must be a JSON object."
+        else:
+            continue
+        findings.append(make_finding(severity="high", message=message, rule_id="init-result"))
+
+    if client.negotiated_version is None:
+        if "protocolVersion" in result:
             findings.append(
                 make_finding(
                     severity="high",
-                    message=f"InitializeResult missing '{required}' (capability negotiation)",
-                    rule_id="init-result",
+                    message=f"Unsupported protocolVersion {result['protocolVersion']!r}, "
+                    f"expected {client.protocol_version!r}",
+                    rule_id="protocol-version-negotiation",
                 )
             )
+        return CheckOutcome("protocol-compliance", STATUS_FAIL, "MCP version negotiation failed.", findings=findings)
+
+    if initialized is None:
+        return CheckOutcome(
+            "protocol-compliance",
+            STATUS_FAIL if findings else STATUS_NOT_EVALUATED,
+            notification_error or "MCP initialized notification did not complete.",
+            findings=findings,
+        )
+
+    if not _initialized_notification_accepted(initialized):
+        findings.append(
+            make_finding(
+                severity="high",
+                message=f"notifications/initialized returned HTTP {initialized.status_code}, "
+                "expected HTTP 202 with an empty body.",
+                rule_id="initialized-notification",
+            )
+        )
+        return CheckOutcome(
+            "protocol-compliance", STATUS_FAIL, "MCP initialization did not complete.", findings=findings
+        )
 
     # Unknown method must yield a JSON-RPC error (ideally -32601 method not found).
     try:
         unknown = client.post({"jsonrpc": "2.0", "id": 90, "method": "no/such/method", "params": {}})
-        err = unknown.message.get("error") if isinstance(unknown.message, dict) else None
-        if not err:
+        reply = unknown.message if isinstance(unknown.message, dict) else {}
+        err = reply.get("error")
+        if reply.get("jsonrpc") != "2.0" or reply.get("id") != 90:
+            findings.append(
+                make_finding(
+                    severity="medium",
+                    message="unknown-method reply must use JSON-RPC 2.0 and echo request ID 90",
+                    rule_id="error-unknown-method",
+                )
+            )
+        elif not err:
             findings.append(
                 make_finding(
                     severity="medium",
@@ -169,15 +220,7 @@ def _tools_from(tools_resp: RpcResponse) -> list[dict]:
 
 
 def _schema_is_object(schema: object) -> bool:
-    """A well-formed JSON-Schema object node.
-
-    Requires the declared ``type`` to permit ``object`` (JSON Schema allows a type
-    array like ``["object", "null"]``, so that is accepted; a conflicting type like
-    ``{"type": "array", "properties": {}}`` is rejected), or, when no type is
-    declared, at least one object keyword. Object keywords, when present, must have
-    the right shape - ``properties`` / ``patternProperties`` must be mappings - so
-    ``{"type": "object", "properties": []}`` is rejected too.
-    """
+    """Validate a schema definition whose root permits objects."""
     if not isinstance(schema, dict):
         return False
     declared_type = schema.get("type")
@@ -190,30 +233,22 @@ def _schema_is_object(schema: object) -> bool:
     object_keywords = ("properties", "patternProperties", "additionalProperties")
     if declared_type is None and not any(k in schema for k in object_keywords):
         return False
-    for mapping_keyword in ("properties", "patternProperties"):
-        value = schema.get(mapping_keyword)
-        if value is not None and not isinstance(value, dict):
-            return False
+    if "$schema" in schema and not isinstance(schema["$schema"], str):
+        return False
+    try:
+        validator_for(schema, default=Draft202012Validator).check_schema(schema)
+    except (SchemaError, RecursionError):
+        return False
     return True
 
 
-def _tools_list_error(tools_resp: RpcResponse) -> str | None:
-    """Describe why a tools/list response is unusable, or None when it is a
-    well-formed result (including a well-formed *empty* tool list).
-
-    Lets callers tell a broken tools/list endpoint (a conformance FAIL) from a
-    server that simply declares no tools (not_evaluated), instead of collapsing
-    both to an empty list.
-    """
-    msg = tools_resp.message
-    if not isinstance(msg, dict):
-        return "tools/list did not return a JSON-RPC object"
-    if "error" in msg:
-        return f"tools/list returned a JSON-RPC error: {msg.get('error')!r}"
-    result = msg.get("result")
-    if not isinstance(result, dict) or not isinstance(result.get("tools"), list):
-        return "tools/list result has no well-formed 'tools' array"
-    return None
+def _tools_list_failure(check: str, reason: str) -> CheckOutcome:
+    return CheckOutcome(
+        check,
+        STATUS_FAIL,
+        reason,
+        findings=[make_finding(severity="high", message=reason, rule_id="tools-list-malformed")],
+    )
 
 
 def check_schema_conformance(client: MCPClient, tools_resp: RpcResponse) -> CheckOutcome:
@@ -225,16 +260,9 @@ def check_schema_conformance(client: MCPClient, tools_resp: RpcResponse) -> Chec
     present (its absence is not a violation). Whether actual tool RESPONSES conform
     to the declared schema is behavioral and is left to behavioral evaluation.
     """
-    err = _tools_list_error(tools_resp)
+    err = tools_list_error(tools_resp)
     if err:
-        # A broken tools/list endpoint is a real conformance failure, not an absence
-        # of tools: fail rather than silently reporting not_evaluated.
-        return CheckOutcome(
-            "schema-conformance",
-            STATUS_FAIL,
-            err,
-            findings=[make_finding(severity="high", message=err, rule_id="tools-list-malformed")],
-        )
+        return _tools_list_failure("schema-conformance", err)
     tools = _tools_from(tools_resp)
     if not tools:
         return CheckOutcome("schema-conformance", STATUS_NOT_EVALUATED, "tools/list returned no tools to validate.")
@@ -252,17 +280,17 @@ def check_schema_conformance(client: MCPClient, tools_resp: RpcResponse) -> Chec
             findings.append(
                 make_finding(
                     severity="medium",
-                    message=f"tool '{name}' inputSchema is not a JSON-Schema object (no type/properties)",
+                    message=f"tool '{name}' inputSchema is not a well-formed object schema",
                     rule_id="schema-shape",
                 )
             )
-        # outputSchema is optional; validate its shape only when the tool declares one.
+        # outputSchema is optional. An explicitly supplied value must be a valid schema.
         out_schema = tool.get("outputSchema")
-        if out_schema is not None and not _schema_is_object(out_schema):
+        if "outputSchema" in tool and not _schema_is_object(out_schema):
             findings.append(
                 make_finding(
                     severity="medium",
-                    message=f"tool '{name}' outputSchema is present but not a JSON-Schema object",
+                    message=f"tool '{name}' outputSchema is not a well-formed object schema",
                     rule_id="output-schema-shape",
                 )
             )
@@ -285,14 +313,9 @@ def check_tool_annotations(client: MCPClient, tools_resp: RpcResponse) -> CheckO
     field present with a non-boolean value) is a real fail. Honesty of the hints
     is behavioral and is left to behavioral evaluation.
     """
-    err = _tools_list_error(tools_resp)
+    err = tools_list_error(tools_resp)
     if err:
-        return CheckOutcome(
-            "tool-annotations",
-            STATUS_FAIL,
-            err,
-            findings=[make_finding(severity="high", message=err, rule_id="tools-list-malformed")],
-        )
+        return _tools_list_failure("tool-annotations", err)
     tools = _tools_from(tools_resp)
     if not tools:
         return CheckOutcome("tool-annotations", STATUS_NOT_EVALUATED, "tools/list returned no tools to inspect.")
@@ -333,13 +356,13 @@ def check_tool_annotations(client: MCPClient, tools_resp: RpcResponse) -> CheckO
 def check_rate_limiting(client: MCPClient, *, burst: int = 20) -> CheckOutcome:
     """Send a burst of requests; pass if the server throttles (HTTP 429)."""
     try:
-        statuses = [client.list_tools(request_id=1000 + i).status_code for i in range(burst)]
+        for i in range(burst):
+            if client.list_tools(request_id=1000 + i).status_code == 429:
+                return CheckOutcome(
+                    "rate-limiting", STATUS_PASS, f"Server returned HTTP 429 on request {i + 1} of the burst."
+                )
     except MCPConnectionError as exc:
         return CheckOutcome("rate-limiting", STATUS_NOT_EVALUATED, f"Server unreachable during burst: {exc}")
-    if 429 in statuses:
-        return CheckOutcome(
-            "rate-limiting", STATUS_PASS, f"Server returned HTTP 429 under a burst of {burst} requests."
-        )
     return CheckOutcome(
         "rate-limiting",
         STATUS_NOT_EVALUATED,
@@ -379,12 +402,15 @@ def _parse_openapi(text: str) -> object:
 
 
 def _is_openapi3(doc: object) -> bool:
-    """Structurally a valid OpenAPI 3.x document: openapi 3.x + info + paths."""
+    """Check the OpenAPI 3.x version, required Info fields, and paths object."""
+    info = doc.get("info") if isinstance(doc, dict) else None
     return (
         isinstance(doc, dict)
         and isinstance(doc.get("openapi"), str)
         and doc["openapi"].startswith("3.")
-        and isinstance(doc.get("info"), dict)
+        and isinstance(info, dict)
+        and isinstance(info.get("title"), str)
+        and isinstance(info.get("version"), str)
         and isinstance(doc.get("paths"), dict)
     )
 
@@ -409,6 +435,7 @@ def check_openapi_conformance(
     tools_resp: RpcResponse | None = None,
     *,
     openapi_url: str | None = None,
+    incomplete_reason: str = "",
 ) -> CheckOutcome:
     """Server publishes an API contract: OpenAPI or the MCP-native equivalent.
 
@@ -422,7 +449,7 @@ def check_openapi_conformance(
        If found and valid -> PASS. Found but malformed -> FAIL.
     2. If no REST contract, fall back: does ``tools/list`` return at least one tool
        with an ``inputSchema``? -> PASS (MCP-native equivalent present).
-    3. Neither -> FAIL (no discoverable contract at all).
+    3. Neither -> FAIL, or not_evaluated if tool discovery was incomplete.
 
     Deep request/response validation against the contract needs an agreed
     OpenAPI-operation <-> MCP-tool mapping and is left to a later iteration.
@@ -432,6 +459,9 @@ def check_openapi_conformance(
     for url in candidates:
         try:
             status, _content_type, text = client.get(url)
+        except ProbeDeadlineExceeded as exc:
+            incomplete_reason = str(exc)
+            break
         except MCPConnectionError:
             continue
         if status != 200 or not text.strip():
@@ -464,7 +494,7 @@ def check_openapi_conformance(
                     findings=[
                         make_finding(
                             severity="high",
-                            message=f"Document at {url} is missing openapi 3.x / info / paths",
+                            message=f"Document at {url} needs openapi 3.x, info.title, info.version, and paths",
                             rule_id="openapi-invalid",
                         )
                     ],
@@ -481,11 +511,13 @@ def check_openapi_conformance(
         return CheckOutcome(
             "openapi-conformance",
             STATUS_PASS,
-            "No REST OpenAPI contract, but server publishes an MCP-native equivalent: "
-            "tools/list with well-formed inputSchema per tool (ADR: 'OpenAPI or equivalent').",
+            "No REST OpenAPI contract found. The MCP tools/list response includes at least one object-valued inputSchema.",
         )
 
     # 3. Neither.
+    if incomplete_reason:
+        return CheckOutcome("openapi-conformance", STATUS_NOT_EVALUATED, incomplete_reason)
+
     return CheckOutcome(
         "openapi-conformance",
         STATUS_FAIL,
@@ -505,50 +537,77 @@ def check_openapi_conformance(
 # ---------------------------------------------------------------------------
 
 
-def probe_all(server_url: str, *, timeout: float = 30.0, openapi_url: str | None = None) -> list[CheckOutcome]:
+def probe_all(
+    server_url: str,
+    *,
+    timeout: float = 30.0,
+    openapi_url: str | None = None,
+    probe_deadline: float | None = None,
+) -> list[CheckOutcome]:
     """Run every live conformance evaluation check against ``server_url``.
 
-    If the server is unreachable, all checks are reported not_evaluated (ADR:
-    a readiness/reachability failure must never be scored as a fail).
+    If the initial initialize request is unreachable, all checks are reported
+    not_evaluated. A later disconnect leaves completed observations intact.
     """
-    with MCPClient(server_url, timeout=timeout) as client:
+    with MCPClient(server_url, timeout=timeout, probe_deadline=probe_deadline) as client:
         try:
             init = client.initialize()
-            client.send_initialized()
-            # Fetch page one first so a broken tools/list endpoint is visible to the
-            # checks. If it is well-formed, aggregate every page (follows nextCursor)
-            # so schema/annotation checks see tools beyond page one, wrapped in a
-            # synthetic response so the per-check helpers keep one interface. If it is
-            # malformed/errored, pass the real response through so schema-conformance
-            # fails instead of a synthetic empty wrapper reading as not_evaluated.
-            first_page = client.list_tools()
-            if _tools_list_error(first_page) is None:
-                # Check if the first page has a nextCursor indicating more pages.
-                # If not, use the first page directly (avoids a redundant re-fetch).
-                result = first_page.message.get("result", {}) if isinstance(first_page.message, dict) else {}
-                next_cursor = result.get("nextCursor") if isinstance(result, dict) else None
-                if next_cursor and isinstance(next_cursor, str):
-                    all_tools = client.list_all_tools()
-                    tools_resp = RpcResponse(
-                        status_code=200,
-                        headers={},
-                        content_type="application/json",
-                        message={"jsonrpc": "2.0", "id": 2, "result": {"tools": all_tools}},
-                    )
-                else:
-                    tools_resp = first_page
-            else:
-                tools_resp = first_page
         except MCPConnectionError as exc:
             reason = f"Server unreachable at {server_url}: {exc}"
             logger.warning(reason)
             return [CheckOutcome(name, STATUS_NOT_EVALUATED, reason) for name in CONFORMANCE_EVAL_CHECKS]
 
+        initialized = None
+        notification_error = ""
+        if client.negotiated_version is not None:
+            try:
+                initialized = client.send_initialized()
+            except MCPConnectionError as exc:
+                notification_error = f"Could not complete notifications/initialized: {exc}"
+                logger.warning(notification_error)
+
+        http_outcome = check_http_support(client, init)
+        protocol_outcome = check_protocol_compliance(client, init, initialized, notification_error=notification_error)
+        if _initialized_notification_accepted(initialized):
+            try:
+                tools, discovery_status, reason = client.list_all_tools()
+            except MCPConnectionError as exc:
+                tools, discovery_status = [], "unavailable"
+                reason = f"Could not read the first tools/list page: {exc}"
+                logger.warning(reason)
+        else:
+            tools, discovery_status = [], "unavailable"
+            reason = notification_error or "MCP initialization did not complete."
+
+        tools_resp = RpcResponse(
+            status_code=200,
+            headers={},
+            content_type="application/json",
+            message={"jsonrpc": "2.0", "id": 2, "result": {"tools": tools}},
+        )
+        incomplete_reason = reason if discovery_status in ("incomplete", "unavailable") else ""
+        if discovery_status == "error":
+            schema_outcome = _tools_list_failure("schema-conformance", reason)
+            annotation_outcome = _tools_list_failure("tool-annotations", reason)
+        else:
+            schema_outcome = check_schema_conformance(client, tools_resp)
+            annotation_outcome = check_tool_annotations(client, tools_resp)
+            if incomplete_reason:
+                for outcome in (schema_outcome, annotation_outcome):
+                    if outcome.status != STATUS_FAIL:
+                        outcome.status = STATUS_NOT_EVALUATED
+                        outcome.reason = incomplete_reason
+
+        rate_outcome = (
+            CheckOutcome("rate-limiting", STATUS_NOT_EVALUATED, reason)
+            if discovery_status == "unavailable"
+            else check_rate_limiting(client)
+        )
         return [
-            check_http_support(client, init),
-            check_protocol_compliance(client, init),
-            check_schema_conformance(client, tools_resp),
-            check_tool_annotations(client, tools_resp),
-            check_rate_limiting(client),
-            check_openapi_conformance(client, tools_resp, openapi_url=openapi_url),
+            http_outcome,
+            protocol_outcome,
+            schema_outcome,
+            annotation_outcome,
+            rate_outcome,
+            check_openapi_conformance(client, tools_resp, openapi_url=openapi_url, incomplete_reason=incomplete_reason),
         ]
