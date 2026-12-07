@@ -144,8 +144,14 @@ spec:
         RUN_ID=$(printf '%s' "$_ID" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g' | cut -c1-40)
         JOB_NAME="${TASK_NAME}-${RUN_ID}"
 
-        # Apply the Job
-        oc apply -f "$(workspaces.reports.path)/conformance-eval-job.yaml" --namespace="$NAMESPACE"
+        # Include pod startup in the probe budget and leave time to emit reports.
+        REPORT_RESERVE=10
+        if [ "$JOB_TIMEOUT" -lt 20 ]; then
+          REPORT_RESERVE=$((JOB_TIMEOUT / 2))
+        fi
+        PROBE_DEADLINE=$(( $(date +%s) + JOB_TIMEOUT - REPORT_RESERVE ))
+        oc set env --local -f "$(workspaces.reports.path)/conformance-eval-job.yaml" \
+          "MCP_PROBE_DEADLINE=$PROBE_DEADLINE" -o yaml | oc apply -f - --namespace="$NAMESPACE"
 
         RESULTS_DIR="$(workspaces.reports.path)/results"
         mkdir -p "$RESULTS_DIR"

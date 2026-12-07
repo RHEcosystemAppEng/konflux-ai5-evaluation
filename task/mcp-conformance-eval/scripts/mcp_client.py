@@ -16,14 +16,20 @@ Streamable HTTP handshake (MCP spec, transport rev 2025-06-18):
 from __future__ import annotations
 
 import json
+import re
+import signal
+import time
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Literal
 
 import httpx
 
 DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 ACCEPT_HEADER = "application/json, text/event-stream"
 CLIENT_INFO = {"name": "mcp-conformance-eval-probe", "version": "0.1"}
+_SSE_LINE_ENDING = re.compile(r"\r\n|\r|\n")
 
 
 @dataclass
@@ -39,45 +45,75 @@ class RpcResponse:
     headers: dict[str, str]
     content_type: str
     message: dict[str, Any] | list[Any] | None
+    notification_body_present: bool = False
 
 
-def _parse_sse_messages(text: str) -> list[dict[str, Any] | list[Any]]:
-    """Extract every JSON-RPC message from an SSE stream body, in order."""
-    messages: list[dict[str, Any] | list[Any]] = []
-    for line in text.splitlines():
-        if line.startswith("data:"):
-            payload = line[len("data:") :].strip()
-            if not payload:
-                continue
+def tools_list_error(response: RpcResponse) -> str | None:
+    """Describe an unusable tools/list response. An empty tools array is valid."""
+    message = response.message
+    if not isinstance(message, dict):
+        return "tools/list did not return a JSON-RPC object"
+    if "error" in message:
+        return f"tools/list returned a JSON-RPC error: {message.get('error')!r}"
+    result = message.get("result")
+    tools = result.get("tools") if isinstance(result, dict) else None
+    if not isinstance(tools, list):
+        return "tools/list result has no well-formed 'tools' array"
+    if any(not isinstance(tool, dict) for tool in tools):
+        return "tools/list 'tools' array contains a non-object entry"
+    return None
+
+
+def _parse_sse_messages(lines: Iterable[str]) -> Iterator[dict[str, Any] | list[Any]]:
+    """Decode one JSON-RPC message per complete SSE event."""
+    data: list[str] = []
+    for line in lines:
+        if line == "data" or line.startswith("data:"):
+            data.append(line.partition(":")[2].removeprefix(" "))
+        elif not line and data:
+            payload = "\n".join(data)
+            data.clear()
             try:
-                messages.append(json.loads(payload))
+                message = json.loads(payload)
             except json.JSONDecodeError:
                 continue
-    return messages
+            if isinstance(message, (dict, list)):
+                yield message
 
 
-def _select_response(messages: list[dict[str, Any] | list[Any]], request_id: Any) -> dict[str, Any] | list[Any] | None:
-    """Pick the JSON-RPC response matching ``request_id``.
+def _iter_sse_lines(response: httpx.Response, deadline: float) -> Iterator[str]:
+    """Split streamed text on SSE line endings, including CRLF across chunks."""
+    fragments: list[str] = []
+    previous_chunk_ended_in_cr = False
+    for chunk in response.iter_text():
+        if time.monotonic() >= deadline:
+            raise MCPConnectionError("Timed out waiting for the matching JSON-RPC response on the SSE stream.")
+        if previous_chunk_ended_in_cr:
+            chunk = chunk.removeprefix("\n")
+        previous_chunk_ended_in_cr = chunk.endswith("\r")
+        lines = _SSE_LINE_ENDING.split(chunk)
+        fragments.append(lines[0])
+        if len(lines) > 1:
+            yield "".join(fragments)
+            yield from lines[1:-1]
+            fragments = [lines[-1]]
 
-    A server may interleave notifications (no/other id) ahead of the response on
-    the stream, so selecting the first frame can mis-read a valid response as a
-    protocol violation. Matching is tried exactly first, then by string value (a
-    server that echoes the id as "2" rather than 2 still matches). When
-    ``request_id`` is None (e.g. a notification) or no frame matches, fall back
-    to the first message.
-    """
-    if request_id is not None:
-        for msg in messages:
-            if isinstance(msg, dict) and msg.get("id") == request_id:
-                return msg
-        for msg in messages:
-            if isinstance(msg, dict) and "id" in msg and str(msg.get("id")) == str(request_id):
-                return msg
-    return messages[0] if messages else None
+
+def _read_sse_response(response: httpx.Response, request_id: Any, deadline: float) -> dict[str, Any] | None:
+    for message in _parse_sse_messages(_iter_sse_lines(response, deadline)):
+        # Skip server notifications and requests interleaved with the reply.
+        if isinstance(message, dict) and "id" in message and "method" not in message:
+            if str(message["id"]) == str(request_id):
+                return message
+    return None
 
 
 class MCPConnectionError(RuntimeError):
-    """Raised when the server cannot be reached at all (used to mark checks not-evaluated)."""
+    """Raised when a request cannot complete due to a connection error or timeout."""
+
+
+class ProbeDeadlineExceeded(MCPConnectionError):
+    """The probe must stop making requests and write its results."""
 
 
 class MCPClient:
@@ -89,8 +125,11 @@ class MCPClient:
         *,
         timeout: float = 30.0,
         protocol_version: str = DEFAULT_PROTOCOL_VERSION,
+        probe_deadline: float | None = None,
     ) -> None:
         self.endpoint_url = endpoint_url
+        self.timeout = timeout
+        self.probe_deadline = probe_deadline
         self.protocol_version = protocol_version
         self.negotiated_version: str | None = None
         self.session_id: str | None = None
@@ -106,6 +145,27 @@ class MCPClient:
     def close(self) -> None:
         self._client.close()
 
+    @contextmanager
+    def _within_probe_deadline(self) -> Iterator[None]:
+        """Bound the whole request in the Linux probe's main thread."""
+        if self.probe_deadline is None:
+            yield
+            return
+
+        def expire(*_: object) -> None:
+            raise ProbeDeadlineExceeded("Probe deadline reached. Reserving time to write reports.")
+
+        remaining = self.probe_deadline - time.monotonic()
+        if remaining <= 0:
+            expire()
+        previous_handler = signal.signal(signal.SIGALRM, expire)
+        try:
+            signal.setitimer(signal.ITIMER_REAL, remaining)
+            yield
+        finally:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, previous_handler)
+
     # -- low-level POST -----------------------------------------------------
     def post(
         self,
@@ -116,7 +176,7 @@ class MCPClient:
     ) -> RpcResponse:
         """POST a JSON-encoded payload and return the parsed response.
 
-        Raises :class:`MCPConnectionError` only when the server is unreachable.
+        Raises :class:`MCPConnectionError` on connection errors or timeouts.
         """
         headers = {"Accept": ACCEPT_HEADER, "Content-Type": "application/json"}
         if include_version:
@@ -126,29 +186,36 @@ class MCPClient:
 
         content = json.dumps(body)
         request_id = body.get("id") if isinstance(body, dict) else None
+        deadline = time.monotonic() + self.timeout
         try:
-            resp = self._client.post(self.endpoint_url, content=content, headers=headers)
+            with (
+                self._within_probe_deadline(),
+                self._client.stream("POST", self.endpoint_url, content=content, headers=headers) as resp,
+            ):
+                content_type = resp.headers.get("content-type", "")
+                notification_body_present = False
+                if request_id is None:
+                    # The notification response is valid only if the body is empty.
+                    notification_body_present = bool(next(resp.iter_bytes(), b""))
+                    message = None
+                elif "text/event-stream" in content_type:
+                    message = _read_sse_response(resp, request_id, deadline)
+                else:
+                    resp.read()
+                    try:
+                        message = json.loads(resp.text)
+                    except json.JSONDecodeError:
+                        message = None
+
+                return RpcResponse(
+                    status_code=resp.status_code,
+                    headers=dict(resp.headers),
+                    content_type=content_type,
+                    message=message,
+                    notification_body_present=notification_body_present,
+                )
         except httpx.HTTPError as exc:
             raise MCPConnectionError(str(exc)) from exc
-
-        text = resp.text
-        content_type = resp.headers.get("content-type", "")
-        if "text/event-stream" in content_type:
-            message = _select_response(_parse_sse_messages(text), request_id)
-        elif text.strip():
-            try:
-                message = json.loads(text)
-            except json.JSONDecodeError:
-                message = None
-        else:
-            message = None
-
-        return RpcResponse(
-            status_code=resp.status_code,
-            headers=dict(resp.headers),
-            content_type=content_type,
-            message=message,
-        )
 
     # -- plain GET (non-JSON-RPC, e.g. fetching an OpenAPI contract) ---------
     def get(self, url: str) -> tuple[int, str, str]:
@@ -161,7 +228,8 @@ class MCPClient:
         """
         headers = {"Accept": "application/json, application/yaml, text/yaml, */*"}
         try:
-            resp = self._client.get(url, headers=headers, follow_redirects=True)
+            with self._within_probe_deadline():
+                resp = self._client.get(url, headers=headers, follow_redirects=True)
         except httpx.HTTPError as exc:
             raise MCPConnectionError(str(exc)) from exc
         return resp.status_code, resp.headers.get("content-type", ""), resp.text
@@ -188,10 +256,11 @@ class MCPClient:
             if key.lower() == "mcp-session-id":
                 self.session_id = value
                 break
-        if isinstance(resp.message, dict):
-            result = resp.message.get("result", {})
-            if isinstance(result, dict) and result.get("protocolVersion"):
-                self.negotiated_version = result["protocolVersion"]
+        result = resp.message.get("result") if isinstance(resp.message, dict) else None
+        version = result.get("protocolVersion") if isinstance(result, dict) else None
+        self.negotiated_version = (
+            version if isinstance(version, str) and version.isascii() and version == self.protocol_version else None
+        )
         return resp
 
     def send_initialized(self) -> RpcResponse:
@@ -202,26 +271,39 @@ class MCPClient:
         params: dict[str, Any] = {"cursor": cursor} if cursor else {}
         return self.post({"jsonrpc": "2.0", "id": request_id, "method": "tools/list", "params": params})
 
-    def list_all_tools(self, *, max_pages: int = 50) -> list[dict[str, Any]]:
-        """Return every tool across all ``tools/list`` pages, following ``nextCursor``.
-
-        Paginating matters for conformance: a server can place a malformed tool on
-        a later page, so validating only page one would miss it. ``max_pages``
-        bounds a server that returns an endless or self-repeating cursor.
-        """
+    def list_all_tools(
+        self, *, max_pages: int = 50
+    ) -> tuple[list[dict[str, Any]], Literal["complete", "error", "incomplete"], str]:
+        """Return collected tools, discovery status, and a reason if discovery stopped early."""
         tools: list[dict[str, Any]] = []
         cursor: str | None = None
         seen_cursors: set[str] = set()
-        for page in range(max_pages):
-            resp = self.list_tools(request_id=2 + page, cursor=cursor)
-            result = resp.message.get("result") if isinstance(resp.message, dict) else None
-            if not isinstance(result, dict):
-                break
-            page_tools = result.get("tools", [])
-            if isinstance(page_tools, list):
-                tools.extend(t for t in page_tools if isinstance(t, dict))
+        for page in range(1, max_pages + 1):
+            try:
+                response = self.list_tools(request_id=page + 1, cursor=cursor)
+            except MCPConnectionError as exc:
+                if page == 1:
+                    raise
+                return tools, "incomplete", f"Could not read tools/list page {page}: {exc}"
+
+            if response.status_code == 429:
+                return tools, "incomplete", f"tools/list page {page} returned HTTP 429."
+
+            error = tools_list_error(response)
+            if error:
+                return tools, "error", f"Page {page}: {error}"
+
+            message = response.message
+            assert isinstance(message, dict)  # Validated above.
+            result = message["result"]
+            tools.extend(result["tools"])
             cursor = result.get("nextCursor")
-            if not cursor or not isinstance(cursor, str) or cursor in seen_cursors:
-                break
+            if cursor is None or cursor == "":
+                return tools, "complete", ""
+            if not isinstance(cursor, str):
+                return tools, "error", f"tools/list page {page} returned a non-string nextCursor."
+            if cursor in seen_cursors:
+                return tools, "error", f"tools/list page {page} repeated a nextCursor."
             seen_cursors.add(cursor)
-        return tools
+
+        return tools, "incomplete", f"tools/list still has more pages after the {max_pages}-page limit."
