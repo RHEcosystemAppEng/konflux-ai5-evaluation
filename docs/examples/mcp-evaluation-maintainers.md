@@ -58,7 +58,9 @@ flowchart LR
 - Pipeline tasks run in the MCP server's Konflux tenant namespace and reach the target
   cluster with the kubeconfig Secret.
 - Each run gets its own namespace `mcp-eval-<pipelinerun-name>`, labeled
-  `abevalflow/type=mcp-eval`, removed by `teardown-namespace` on finish.
+  `abevalflow/type=mcp-eval`, removed by `teardown-namespace` on finish. An
+  admission policy restricts the pipeline ServiceAccount to namespaces with the
+  `mcp-eval-` name prefix.
 - LLM and Compass credentials are stored only on the target cluster. The
   tasks copy them from `default` into the per-run namespace at run time.
 
@@ -123,6 +125,63 @@ subjects:
 - kind: ServiceAccount
   name: mcp-eval-pipeline-sa
   namespace: default
+```
+
+#### Restrict the ServiceAccount to `mcp-eval-*` namespaces
+
+RBAC cannot match a name prefix, so the role above lets the ServiceAccount
+create and delete *any* namespace. The prefix check in `teardown-namespace` runs
+on the client and does not stop someone who holds the kubeconfig from running
+`oc delete namespace` directly. Close the gap with a
+`ValidatingAdmissionPolicy` that rejects namespace creation and deletion by this
+ServiceAccount unless the namespace name starts with `mcp-eval-`. Requests from
+other users, such as cluster-admins, are not affected. The policy needs
+Kubernetes 1.30+ or OpenShift 4.17+.
+
+```yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: mcp-eval-namespace-guard
+  labels:
+    app.kubernetes.io/name: mcp-eval
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [CREATE, DELETE]
+      resources: [namespaces]
+  matchConditions:
+  - name: only-mcp-eval-sa
+    expression: >-
+      request.userInfo.username ==
+      "system:serviceaccount:default:mcp-eval-pipeline-sa"
+  validations:
+  - expression: >-
+      (request.operation == "DELETE" ? oldObject : object)
+        .metadata.name.startsWith("mcp-eval-")
+    message: "mcp-eval-pipeline-sa may only create or delete mcp-eval-* namespaces"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: mcp-eval-namespace-guard
+  labels:
+    app.kubernetes.io/name: mcp-eval
+spec:
+  policyName: mcp-eval-namespace-guard
+  validationActions: [Deny]
+```
+
+Verify it as the ServiceAccount (both commands must be denied or fail
+the policy; the namespace names are examples):
+
+```bash
+TOKEN=$(oc create token mcp-eval-pipeline-sa -n default)
+oc --token="$TOKEN" create namespace not-an-eval-ns     # denied by the policy
+oc --token="$TOKEN" delete namespace kube-public        # denied by the policy
 ```
 
 ### 3. RBAC: access inside each per-run namespace
