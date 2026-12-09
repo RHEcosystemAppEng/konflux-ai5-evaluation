@@ -58,9 +58,10 @@ flowchart LR
 - Pipeline tasks run in the MCP server's Konflux tenant namespace and reach the target
   cluster with the kubeconfig Secret.
 - Each run gets its own namespace `mcp-eval-<pipelinerun-name>`, labeled
-  `abevalflow/type=mcp-eval`, removed by `teardown-namespace` on finish. An
-  admission policy restricts the pipeline ServiceAccount to namespaces with the
-  `mcp-eval-` name prefix.
+  `abevalflow/type=mcp-eval`, removed by `teardown-namespace` on finish.
+  Admission policies restrict the pipeline ServiceAccount to namespaces with the
+  `mcp-eval-` name prefix, and limit its RoleBindings to the access role, bound
+  to itself, inside those namespaces.
 - LLM and Compass credentials are stored only on the target cluster. The
   tasks copy them from `default` into the per-run namespace at run time.
 
@@ -182,6 +183,69 @@ the policy; the namespace names are examples):
 TOKEN=$(oc create token mcp-eval-pipeline-sa -n default)
 oc --token="$TOKEN" create namespace not-an-eval-ns     # denied by the policy
 oc --token="$TOKEN" delete namespace kube-public        # denied by the policy
+```
+
+#### Restrict the ServiceAccount's RoleBindings
+
+The ClusterRole above also lets the ServiceAccount create RoleBindings in every
+namespace and bind `mcp-eval-ephemeral-access-cr` (Secret and workload access)
+with them. Without a further check it could grant itself that access in
+`kube-system` or in another team's namespace. A second policy limits RoleBinding
+creation to what `create-namespace` does: bind the access ClusterRole to the
+pipeline ServiceAccount, inside an `mcp-eval-*` namespace.
+
+```yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: mcp-eval-rolebinding-guard
+  labels:
+    app.kubernetes.io/name: mcp-eval
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [rbac.authorization.k8s.io]
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE]
+      resources: [rolebindings]
+  matchConditions:
+  - name: only-mcp-eval-sa
+    expression: >-
+      request.userInfo.username ==
+      "system:serviceaccount:default:mcp-eval-pipeline-sa"
+  validations:
+  - expression: request.namespace.startsWith("mcp-eval-")
+    message: "mcp-eval-pipeline-sa may only create RoleBindings in mcp-eval-* namespaces"
+  - expression: >-
+      object.roleRef.kind == "ClusterRole" &&
+      object.roleRef.name == "mcp-eval-ephemeral-access-cr"
+    message: "mcp-eval-pipeline-sa may only bind the ClusterRole mcp-eval-ephemeral-access-cr"
+  - expression: >-
+      object.subjects.size() == 1 &&
+      object.subjects[0].kind == "ServiceAccount" &&
+      object.subjects[0].name == "mcp-eval-pipeline-sa" &&
+      object.subjects[0].namespace == "default"
+    message: "mcp-eval-pipeline-sa may only bind the role to itself"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: mcp-eval-rolebinding-guard
+  labels:
+    app.kubernetes.io/name: mcp-eval
+spec:
+  policyName: mcp-eval-rolebinding-guard
+  validationActions: [Deny]
+```
+
+Verify it as the ServiceAccount (the RoleBinding is denied by the policy):
+
+```bash
+TOKEN=$(oc create token mcp-eval-pipeline-sa -n default)
+oc --token="$TOKEN" create rolebinding probe -n kube-system \
+  --clusterrole=mcp-eval-ephemeral-access-cr \
+  --serviceaccount=default:mcp-eval-pipeline-sa           # denied by the policy
 ```
 
 ### 3. RBAC: access inside each per-run namespace
