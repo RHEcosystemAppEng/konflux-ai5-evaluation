@@ -27,7 +27,7 @@ labeled `abevalflow/type=mcp-eval`.
 
 | name | description | default value | required |
 |---|---|---|---|
-| component-name | MCP server (Konflux component) name. Recorded in the `abevalflow/server` label and used for the default ServiceAccount name | | true |
+| component-name | MCP server name. Recorded in the `abevalflow/server` label and used for the default ServiceAccount name | | true |
 | pipeline-run-uid | PipelineRun UID, used in the namespace name and the `abevalflow/run-uid` label; falls back to the TaskRun UID if empty | `""` | false |
 | mcp-endpoints | MCP owner's endpoint Secret in the Konflux TaskRun namespace | `mcp-endpoints` | false |
 | llm-agent-secret | Maintainer's LLM agent Secret on the target cluster. Empty skips the lookup. | `mcp-eval-llm-agent` | false |

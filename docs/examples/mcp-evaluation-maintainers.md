@@ -414,7 +414,9 @@ For each MCP server:
 
    Log in to the target cluster as cluster-admin and set the variables at the
    top of the snippet:
-   - `SERVER`: the MCP server's repository name, which the Konflux pipeline provides as {{repo_name}}.
+   - `SERVER`: the MCP server's name, which is its repository name
+     (`{{repo_name}}` in the Konflux build pipeline). The evaluation tasks call it
+     `component-name`.
    - `API_URL`: the target cluster API URL (`oc whoami --show-server`).
 
    ```bash
@@ -471,8 +473,7 @@ For each MCP server:
 
 2. **Hand the kubeconfig to the MCP server owners.** They store it as the Secret
    `mcp-eval-target-kubeconfig` in their Konflux tenant namespace, as
-   described in the user guide. The pipeline's `component-name` must be the same
-   `<server>` name.
+   described in the user guide.
 3. **Point the owners to the
    [user guide prerequisites](mcp-evaluation-usage.md#prerequisites)** for
    everything else they must set up.

@@ -226,6 +226,10 @@ Bind under `spec.workspaces`:
 Add these under `pipelineSpec.tasks`, after the existing build tasks. The
 YAML is identical for the pull-request and push pipelines.
 
+The MCP server's name is its repository name in Konflux, `{{repo_name}}`. The tasks
+call it `component-name`, so pass `{{repo_name}}` to every `component-name`
+parameter.
+
 ```yaml
 - name: mcp-static-eval
   runAfter: [build-image-index]
@@ -345,7 +349,7 @@ YAML is identical for the pull-request and push pipelines.
     value: $(tasks.create-namespace.results.namespace-name)
   - name: pipeline-run-id
     value: $(context.pipelineRun.name)
-  - name: submission-name
+  - name: component-name
     value: '{{repo_name}}'
   workspaces:
   - name: reports
