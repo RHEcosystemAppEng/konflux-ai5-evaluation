@@ -373,6 +373,7 @@ parameter.
     - name: kind
       value: task
   params:
+  # Must match the component name registered in Compass; change it here if it differs.
   - name: component-name
     value: '{{repo_name}}'
   workspaces:
