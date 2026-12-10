@@ -372,7 +372,7 @@ subjects:
 |--------|------|----------|---------|
 | `mcp-eval-llm-agent` | `openai-api-key`, `openai-base-url`, `anthropic-api-key`, `anthropic-base-url`, `model-name` | For behavioral eval | LLM that runs the evaluation scenarios (fill only the active provider) |
 | `mcp-eval-llm-judge` | `openai-api-key`, `openai-base-url`, `anthropic-api-key`, `anthropic-base-url`, `model-name` | For behavioral eval | LLM that judges the scenario results. Currently only `model-name` is used; the API keys and base URLs are inherited from the agent Secret |
-| `mcp-eval-compass` | `api-key`, `compass-url`, `entity-ref` | For Compass publishing | Compass access for publishing results |
+| `mcp-eval-compass` | `api-key`, `compass-url` | For Compass publishing | Compass access for publishing results |
 | `mcp-eval-ca` | `ca.crt` | Optional | Private CA for internal endpoints; otherwise system CAs are used |
 
 #### Example: create the Secrets
@@ -394,8 +394,7 @@ oc create secret generic mcp-eval-llm-judge --namespace=default \
 
 oc create secret generic mcp-eval-compass --namespace=default \
   --from-literal=api-key='<compass-api-key>' \
-  --from-literal=compass-url='<compass-soundcheck-url>' \
-  --from-literal=entity-ref='<entity-ref>'
+  --from-literal=compass-url='<compass-soundcheck-url>'
 
 oc create secret generic mcp-eval-ca --namespace=default \
   --from-file=ca.crt=<path-to-ca-certificate>
