@@ -117,8 +117,8 @@ metadata:
   labels:
     app.kubernetes.io/name: mcp-eval
 rules:
-- apiGroups: ["", "project.openshift.io"]
-  resources: [projects, namespaces]
+- apiGroups: [""]
+  resources: [namespaces]
   verbs: [get, list, create, delete]
 - apiGroups: [rbac.authorization.k8s.io]
   resources: [rolebindings]
