@@ -52,8 +52,10 @@ spec:
       taskRef:
         name: create-namespace
       params:
-        - name: pipeline-run-id
-          value: "test-$(context.pipelineRun.uid)"
+        - name: component-name
+          value: "test-server"
+        - name: pipeline-run-uid
+          value: "$(context.pipelineRun.uid)"
         - name: pipeline-sa-name
           value: "appstudio-pipeline"
         - name: pipeline-sa-namespace
@@ -91,6 +93,15 @@ spec:
                 echo "FAIL: Namespace missing correct label, got: ${LABEL}"
                 exit 1
               fi
+              OWNER=$(kubectl get namespace "${NAMESPACE_NAME}" -o jsonpath='{.metadata.labels.abevalflow/server}')
+              if [ "$OWNER" != "test-server" ]; then
+                echo "FAIL: Namespace missing owner label, got: ${OWNER}"
+                exit 1
+              fi
+              case "${NAMESPACE_NAME}" in
+                mcp-eval-*) ;;
+                *) echo "FAIL: Unexpected namespace name: ${NAMESPACE_NAME}"; exit 1 ;;
+              esac
               echo "Namespace created successfully with correct labels"
 
               echo "Verifying RoleBinding in namespace: ${NAMESPACE_NAME}"

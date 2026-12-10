@@ -81,7 +81,7 @@ tasks, listed in the [task parameter reference](#task-parameter-reference).
 
 | Secret | Key(s) | Provided by | Purpose |
 |--------|--------|-------------|---------|
-| `mcp-eval-target-kubeconfig` | `kubeconfig` | [Test cluster maintainers](#support) | Credentials to access the test cluster |
+| `mcp-eval-target-kubeconfig` | `kubeconfig` | [Test cluster maintainers](#support) | Credentials to access the test cluster. Specific to your MCP server |
 | `image-pull-secret` | `.dockerconfigjson` | You | Registry credentials to pull your MCP server image on the test cluster |
 | `git-secret` | `password` (Git API token) | You | Git API token with read-only access to your repository's PRs/MRs, to read their labels |
 
@@ -145,10 +145,10 @@ merges.
 | Task | Description |
 |------|-------------|
 | `check-pr-label` | Looks up the `mcpchecker` label on the PR. |
-| `create-namespace` | Creates the namespace `mcp-eval-<pipelinerun-name>` on the test cluster. |
+| `create-namespace` | Creates a new temporary namespace for the mcp evaluation run on the test cluster. |
 | `deploy-mcp` | Installs your Helm chart with the built image into that namespace. |
 | `wait-ready` | Waits until all Deployments/StatefulSets are rolled out and pods are Ready. |
-| `teardown-namespace` | Cleanup: deletes the namespace `mcp-eval-<pipelinerun-name>` on the test cluster. |
+| `teardown-namespace` | Cleanup: deletes that namespace on the test cluster. |
 
 ### Flow
 
@@ -257,8 +257,10 @@ YAML is identical for the pull-request and push pipelines.
     - name: kind
       value: task
   params:
-  - name: pipeline-run-id
-    value: $(context.pipelineRun.name)
+  - name: component-name
+    value: '{{repo_name}}'
+  - name: pipeline-run-uid
+    value: $(context.pipelineRun.uid)
   workspaces:
   - name: target-kubeconfig
     workspace: target-kubeconfig
