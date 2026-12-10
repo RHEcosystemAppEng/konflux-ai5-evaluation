@@ -77,6 +77,10 @@ the evaluation.
 If your chart differs from these defaults, set the matching parameters of the
 tasks, listed in the [task parameter reference](#task-parameter-reference).
 
+The image ref is passed as a bare digest (`sha256:…`), without the `@`, so
+your chart must add the `@` when it builds the image name, for example
+`{{ .Values.image.repository }}@{{ .Values.image.ref }}`.
+
 ### 3. Secrets in your Konflux tenant namespace
 
 | Secret | Key(s) | Provided by | Purpose |
