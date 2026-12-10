@@ -93,7 +93,7 @@ Token permissions for `git-secret` (read-only is enough, the token never writes)
 
 | Git host | Required permissions |
 |----------|----------------------|
-| GitHub | Fine-grained token for your repository with **Pull requests: Read** and **Contents: Read** (**Metadata: Read** is added automatically). A classic token needs the `repo` scope. |
+| GitHub | Fine-grained token for your repository with **Pull requests: Read** and **Contents: Read** (**Metadata: Read** is added automatically). A classic token needs the `repo` scope, which also grants write access, so prefer the fine-grained token. |
 | GitLab | A project or personal access token with the `read_api` scope. |
 
 Create the Secrets in your tenant namespace. The kubeconfig file comes from the
