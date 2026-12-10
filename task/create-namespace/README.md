@@ -20,7 +20,7 @@ and mount it as the `target-kubeconfig` workspace.
 
 | name | description | default value | required |
 |---|---|---|---|
-| component-name | MCP server (Konflux component) name. Recorded in the `abevalflow/server` label and used for the default ServiceAccount name | | true |
+| component-name | MCP server name. Recorded in the `abevalflow/server` label and used for the default ServiceAccount name | | true |
 | pipeline-run-uid | PipelineRun UID, used in the namespace name and the `abevalflow/run-uid` label; falls back to the TaskRun UID if empty | `""` | false |
 | backend-endpoints | Retained for compatibility, not used | `""` | false |
 | pipeline-sa-name | ServiceAccount name to grant access in the ephemeral namespace | `""` (uses `mcp-eval-<component-name>-sa`) | false |

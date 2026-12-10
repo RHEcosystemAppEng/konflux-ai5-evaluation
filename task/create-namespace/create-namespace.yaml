@@ -21,7 +21,7 @@ spec:
     - name: component-name
       type: string
       description: >-
-        MCP server name (Konflux component name). Must match the name of the
+        MCP server name. Must match the name of the
         server's ServiceAccount on the target cluster, which the admission
         policies use to confine the server to its own namespaces.
     - name: pipeline-run-uid

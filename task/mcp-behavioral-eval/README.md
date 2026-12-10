@@ -22,7 +22,7 @@ configurable task suites.
 | suites-dir | Relative path to the mcpchecker task suites directory (from task directory) | `suites/default` | false |
 | secrets-namespace | Namespace on the target cluster where LLM secrets are stored | `default` | false |
 | pipeline-run-id | Pipeline run ID for provenance tracking and unique job naming | `""` | false |
-| submission-name | Component name being evaluated | | true |
+| component-name | MCP server name being evaluated | | true |
 
 ## Results
 
@@ -68,7 +68,7 @@ ephemeral evaluation namespace.
     value: $(tasks.create-namespace.results.namespace-name)
   - name: pipeline-run-id
     value: $(context.pipelineRun.name)
-  - name: submission-name
+  - name: component-name
     value: $(tasks.parse-snapshot.results.component-name)
   workspaces:
   - name: reports
