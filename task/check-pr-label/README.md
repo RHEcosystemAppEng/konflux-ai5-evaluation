@@ -4,8 +4,8 @@ Checks whether a specific pull request or merge request, or one associated with
 a commit, has a target label. Supports GitHub, GitHub Enterprise, and GitLab hosts.
 Returns a string result that can gate an optional evaluation task.
 
-For the skills evaluation gate, set `target-label: evaluate` and
-`pr-status-is: merged` so an open request cannot enable the evaluation.
+For the skills evaluation gate using commit lookup, set `target-label: evaluate`
+and `pr-status-is: merged`.
 
 ## Parameters
 
@@ -15,7 +15,7 @@ For the skills evaluation gate, set `target-label: evaluate` and
 | git-revision | Commit SHA used to find associated pull or merge requests | | true |
 | pr-number | Repository-scoped GitHub PR number or GitLab MR IID | `""` | false |
 | target-label | Label to look for | | true |
-| pr-status-is | Request status: `open`, `merged`, `closed`, or empty for any status | `""` | false |
+| pr-status-is | Commit lookup only: `open`, `merged`, `closed`, or empty for any status. | `""` | false |
 | git-token-secret-name | Secret containing the Git access token | `git-secret` | false |
 | git-token-secret-key | Key containing the token in that Secret | `password` | false |
 
@@ -23,26 +23,28 @@ For the skills evaluation gate, set `target-label: evaluate` and
 
 | name | description |
 |---|---|
-| has-label | `true` if the selected request matches the label and optional status; `false` if it does not. |
+| has-label | `true` if the selected request has the label, `false` if it lacks the label. |
 
-The task writes `has-label` only after checking a selected request. Missing
+The task writes `has-label` after checking the selected request for the label. Missing
 credentials, API errors (including authentication failures and direct-lookup
 404s), malformed or unusable responses, and no associated requests fail the
-task without writing a result. Invalid status values and unsupported hosts
-also fail the task.
+task without writing a result. Unsupported hosts and invalid status values
+for commit lookup also fail the task.
 
 The task uses the existing Python image and installs no packages at runtime.
 
 Request selection uses explicit `pr-number` first, then the optional
 `CONTEXT_PR_NUMBER` environment variable injected by the calling PipelineRun.
 When both are empty, commit lookup is used and all response pages are read.
-If exactly one associated request is found, it is selected. If multiple requests are found,
-the task warns and checks only the most recently created request, using
+The optional status filter is applied before selecting a request. If no associated
+request matches the requested status, the task fails. If exactly one
+candidate remains, it is selected. If multiple candidates remain, the task warns
+and checks only the most recently created request, using
 `created_at` rather than API response order or update time. Invalid or missing
-creation dates fail selection when multiple requests are present.
+creation dates fail selection when multiple candidates remain.
 
-The optional status filter is applied after selecting the request. An older
-request cannot enable the gate when the newest request does not match.
+Only the selected candidate's label is checked; an older candidate with the label
+cannot enable the gate when the newest candidate lacks it.
 A direct lookup failure fails the task without falling back to SHA lookup.
 Direct pushes with no associated PR/MR are unsupported and fail the task.
 
