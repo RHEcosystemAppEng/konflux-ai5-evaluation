@@ -9,8 +9,10 @@
 ### Added
 
 - Initial version.
-- Creates an `mcp-eval-<run-id>` ephemeral namespace on the target cluster
-  for isolated MCP server evaluation.
-- Grants the pipeline ServiceAccount access via a RoleBinding to the
-  `mcp-eval-ephemeral-access` ClusterRole, with configurable SA name
-  and namespace.
+- Creates an `mcp-eval-<run-uid>-<random-generated>` ephemeral namespace on the
+  target cluster for isolated MCP server evaluation, including the labels
+  `abevalflow/server=<component-name>`, `abevalflow/run-uid=<run-uid>` and
+  `abevalflow/type=mcp-eval`.
+- Binds the `mcp-eval-ephemeral-access-cr` ClusterRole in the namespace to the
+  ServiceAccount `mcp-eval-<component-name>-sa` in `mcp-eval`. The
+  ServiceAccount name and namespace are configurable.

@@ -87,9 +87,9 @@ spec:
       type: string
       default: ""
       description: Pipeline run ID for provenance tracking and unique job naming
-    - name: submission-name
+    - name: component-name
       type: string
-      description: Name of the MCP component being evaluated (from the Konflux snapshot)
+      description: MCP server name being evaluated
   workspaces:
     - name: reports
       description: Workspace for persistent report and result output.
@@ -290,8 +290,8 @@ spec:
       env:
         - name: TASK_NAME
           value: $(context.task.name)
-        - name: SUBMISSION_NAME
-          value: $(params.submission-name)
+        - name: COMPONENT_NAME
+          value: $(params.component-name)
         - name: PIPELINE_RUN_ID
           value: $(params.pipeline-run-id)
         - name: TASK_RUN_UID
@@ -334,7 +334,7 @@ spec:
 
         python3 -m "${TASK_MODULE}.scripts.aggregate_mcpchecker" \
           --output-json "$OUTPUT_FILE" \
-          --submission-name "$SUBMISSION_NAME" \
+          --component-name "$COMPONENT_NAME" \
           --report-dir "$RESULTS_DIR" \
           --pipeline-run-id "${PIPELINE_RUN_ID:-$TASK_RUN_UID}" \
           > /tmp/aggregate_output.json 2>/tmp/aggregate_stderr.log || {

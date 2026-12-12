@@ -1,0 +1,523 @@
+# MCP evaluation: maintainer guide
+
+This guide is for the maintainers of the shared **target test cluster** used
+by the MCP server evaluation pipelines, who onboard MCP servers to it. Pipeline users follow the
+[user guide](mcp-evaluation-usage.md).
+
+## Contents
+
+1. [Architecture](#architecture)
+2. [Target cluster setup](#target-cluster-setup)
+3. [Onboarding an MCP server](#onboarding-an-mcp-server)
+4. [Operations](#operations)
+
+## Architecture
+
+```mermaid
+flowchart LR
+  subgraph konflux["Konflux tenant namespace of the MCP server"]
+    pr["PipelineRun<br/>(evaluation tasks)"]
+    kc[/"Secret<br/>mcp-eval-target-kubeconfig"/]
+    ips[/"Secret<br/>image-pull-secret"/]
+    git[/"Secret<br/>git-secret"/]
+  end
+
+  subgraph target["Target test cluster (shared)"]
+    subgraph ids["namespace: mcp-eval"]
+      sa["ServiceAccount per server<br/>mcp-eval-#lt;server#gt;-sa"]
+    end
+    subgraph def["namespace: default"]
+      creds[/"Secrets<br/>mcp-eval-llm-agent<br/>mcp-eval-llm-judge<br/>mcp-eval-compass<br/>mcp-eval-ca"/]
+    end
+    subgraph run["namespace: mcp-eval-#lt;run#gt; (per run)"]
+      mcp["Deployed MCP server"]
+      jobs["Evaluation Jobs"]
+    end
+  end
+
+  kc -.-> pr
+  ips -.-> pr
+  git -.-> pr
+  pr -- "authenticates as<br/>its own ServiceAccount" --> sa
+  sa -- "creates, deploys into,<br/>tears down its own runs" --> run
+  creds -- "copied at run time" --> run
+  jobs -- "evaluate" --> mcp
+
+  classDef konfluxNode fill:#1b3a24,stroke:#4caf50,color:#e8f5e9
+  classDef defaultNode fill:#13314f,stroke:#42a5f5,color:#e3f2fd
+  classDef runNode fill:#4a2a0f,stroke:#ffa726,color:#fff3e0
+  class pr,kc,ips,git konfluxNode
+  class sa,creds defaultNode
+  class mcp,jobs runNode
+
+  style konflux fill:#102016,stroke:#4caf50,stroke-width:2px,color:#a5d6a7
+  style target fill:#161b22,stroke:#78909c,stroke-width:2px,color:#cfd8dc
+  style ids fill:#0d1f33,stroke:#42a5f5,color:#90caf9
+  style def fill:#0d1f33,stroke:#42a5f5,color:#90caf9
+  style run fill:#2b1a0a,stroke:#ffa726,color:#ffcc80
+  linkStyle default stroke:#90a4ae,color:#cfd8dc
+```
+
+- Pipeline tasks run in the MCP server's Konflux tenant namespace and reach the target
+  cluster with the kubeconfig Secret.
+- Each MCP server authenticates as its own ServiceAccount in the namespace
+  `mcp-eval`. Every ServiceAccount there is in the built-in group
+  `system:serviceaccounts:mcp-eval`, which the one-time RBAC below binds to, so
+  onboarding a server adds no RBAC.
+- Each run gets its own fresh namespace, labeled `abevalflow/type=mcp-eval` and
+  `abevalflow/server=<server>`, removed by `teardown-namespace` on finish. The
+  server's ServiceAccount `mcp-eval-<server>-sa` and the namespace label name the
+  same component; that match is what the admission policies enforce. A
+  ServiceAccount can create namespaces only with its own `<server>` in the label,
+  change and delete only namespaces labeled with it, and bind the access role,
+  to itself, only inside them. One server cannot read or change another server's
+  runs.
+- LLM and Compass credentials are stored only on the target cluster. The
+  tasks copy them from `default` into the per-run namespace at run time. All
+  servers can read the shared Secrets; the copies in a run namespace are
+  readable only by the server that owns it.
+
+## Target cluster setup
+
+Perform this setup once, as a cluster-admin on the target cluster. The shared
+Secrets, their Role and RoleBinding are created in the `default` namespace; the
+per-server ServiceAccounts live in `mcp-eval`; ClusterRoles, ClusterRoleBindings
+and admission policies are cluster-wide. Nothing here changes when you onboard
+a server.
+
+> Keep the resource names as written below. The `create-namespace` task refers
+> to the ClusterRole `mcp-eval-ephemeral-access-cr` by name and binds it to the
+> server's ServiceAccount in `mcp-eval`.
+
+### 1. Namespace for the server ServiceAccounts
+
+Every ServiceAccount created in this namespace is a member of the group
+`system:serviceaccounts:mcp-eval`, which the RBAC below grants permissions to. Only cluster-admins should be able to create ServiceAccounts here,
+because that is what grants access.
+
+```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mcp-eval
+  labels:
+    app.kubernetes.io/name: mcp-eval
+```
+
+### 2. RBAC: namespace management
+
+Lets the server ServiceAccounts create and delete per-run `mcp-eval-*`
+namespaces and bind the access role inside them.
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: mcp-eval-namespace-manager-cr
+  labels:
+    app.kubernetes.io/name: mcp-eval
+rules:
+- apiGroups: [""]
+  resources: [namespaces]
+  verbs: [get, list, create, delete]
+- apiGroups: [rbac.authorization.k8s.io]
+  resources: [rolebindings]
+  verbs: [get, create]
+- apiGroups: [rbac.authorization.k8s.io]
+  resourceNames: [mcp-eval-ephemeral-access-cr]
+  resources: [clusterroles]
+  verbs: [bind]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: mcp-eval-namespace-manager-crb
+  labels:
+    app.kubernetes.io/name: mcp-eval
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: mcp-eval-namespace-manager-cr
+subjects:
+- kind: Group
+  apiGroup: rbac.authorization.k8s.io
+  name: system:serviceaccounts:mcp-eval
+```
+
+#### Confine each ServiceAccount to its own namespaces
+
+RBAC cannot match a name prefix or an owner, so the roles above let every server
+ServiceAccount create, change and delete *any* namespace, and create RoleBindings
+in any namespace. The prefix check in `teardown-namespace` runs on the client and
+does not stop someone who holds the kubeconfig from running `oc delete namespace`
+directly. Two `ValidatingAdmissionPolicy` resources close the gap. They apply
+only to requests from ServiceAccounts in `mcp-eval`, so cluster-admins and other
+users are not affected. They derive the server name from the caller's username
+(`system:serviceaccount:mcp-eval:mcp-eval-<server>-sa`), so one policy covers
+every server, and they reject any other ServiceAccount in `mcp-eval`, such as
+`default`. They need Kubernetes 1.30+ or OpenShift 4.17+.
+
+The first policy lets a ServiceAccount create a namespace only if its name starts
+with `mcp-eval-` and it carries the label `abevalflow/server=<server>`. It lets
+the ServiceAccount change or delete a namespace only if that label already names
+it, and never lets it change the label. The label is trustworthy because this
+policy sets it at creation and the ServiceAccount cannot edit it afterwards.
+
+```yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: mcp-eval-namespace-guard
+  labels:
+    app.kubernetes.io/name: mcp-eval
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [""]
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE, DELETE]
+      resources: [namespaces]
+  matchConditions:
+  - name: only-server-service-accounts
+    expression: request.userInfo.username.startsWith("system:serviceaccount:mcp-eval:")
+  variables:
+  - name: saName
+    expression: request.userInfo.username.replace("system:serviceaccount:mcp-eval:", "")
+  - name: server
+    expression: >-
+      variables.saName.matches("^mcp-eval-.+-sa$")
+        ? variables.saName.substring(9, variables.saName.size() - 3) : ""
+  - name: newOwner
+    expression: >-
+      request.operation != "DELETE" && has(object.metadata.labels) &&
+      "abevalflow/server" in object.metadata.labels
+        ? object.metadata.labels["abevalflow/server"] : ""
+  - name: oldOwner
+    expression: >-
+      request.operation != "CREATE" && has(oldObject.metadata.labels) &&
+      "abevalflow/server" in oldObject.metadata.labels
+        ? oldObject.metadata.labels["abevalflow/server"] : ""
+  validations:
+  - expression: variables.server != ""
+    message: "only ServiceAccounts named mcp-eval-<server>-sa may manage evaluation namespaces"
+  - expression: request.operation == "DELETE" || variables.newOwner == variables.server
+    message: "a server ServiceAccount must label its namespaces abevalflow/server=<server>"
+  - expression: request.operation == "CREATE" || variables.oldOwner == variables.server
+    message: "a server ServiceAccount may only change or delete namespaces it owns"
+  - expression: >-
+      request.operation == "DELETE" ||
+      object.metadata.name.startsWith("mcp-eval-")
+    message: "a server ServiceAccount may only create namespaces named mcp-eval-*"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: mcp-eval-namespace-guard
+  labels:
+    app.kubernetes.io/name: mcp-eval
+spec:
+  policyName: mcp-eval-namespace-guard
+  validationActions: [Deny]
+```
+
+The second policy limits RoleBindings to what `create-namespace` does: bind
+`mcp-eval-ephemeral-access-cr` to the server's own ServiceAccount, inside a
+namespace that server owns. Without it a ServiceAccount could grant itself
+Secret and workload access in `kube-system` or in another server's run
+namespace.
+
+```yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: mcp-eval-rolebinding-guard
+  labels:
+    app.kubernetes.io/name: mcp-eval
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+    - apiGroups: [rbac.authorization.k8s.io]
+      apiVersions: [v1]
+      operations: [CREATE, UPDATE]
+      resources: [rolebindings]
+  matchConditions:
+  - name: only-server-service-accounts
+    expression: request.userInfo.username.startsWith("system:serviceaccount:mcp-eval:")
+  variables:
+  - name: saName
+    expression: request.userInfo.username.replace("system:serviceaccount:mcp-eval:", "")
+  - name: server
+    expression: >-
+      variables.saName.matches("^mcp-eval-.+-sa$")
+        ? variables.saName.substring(9, variables.saName.size() - 3) : ""
+  - name: namespaceOwner
+    expression: >-
+      has(namespaceObject.metadata.labels) &&
+      "abevalflow/server" in namespaceObject.metadata.labels
+        ? namespaceObject.metadata.labels["abevalflow/server"] : ""
+  validations:
+  - expression: variables.server != ""
+    message: "only ServiceAccounts named mcp-eval-<server>-sa may manage evaluation namespaces"
+  - expression: >-
+      variables.namespaceOwner == variables.server &&
+      request.namespace.startsWith("mcp-eval-")
+    message: "a server ServiceAccount may only create RoleBindings in namespaces it owns"
+  - expression: >-
+      object.roleRef.kind == "ClusterRole" &&
+      object.roleRef.name == "mcp-eval-ephemeral-access-cr"
+    message: "a server ServiceAccount may only bind the ClusterRole mcp-eval-ephemeral-access-cr"
+  - expression: >-
+      has(object.subjects) && object.subjects.size() == 1 &&
+      object.subjects[0].kind == "ServiceAccount" &&
+      object.subjects[0].name == variables.saName &&
+      object.subjects[0].namespace == "mcp-eval"
+    message: "a server ServiceAccount may only bind the role to itself"
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: mcp-eval-rolebinding-guard
+  labels:
+    app.kubernetes.io/name: mcp-eval
+spec:
+  policyName: mcp-eval-rolebinding-guard
+  validationActions: [Deny]
+```
+
+### 3. RBAC: access inside each per-run namespace
+
+`create-namespace` binds this ClusterRole to the server's own ServiceAccount, with
+a RoleBinding, in every per-run namespace. No other server's ServiceAccount is
+bound there, so a run namespace is reachable only by its owner.
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: mcp-eval-ephemeral-access-cr
+  labels:
+    app.kubernetes.io/name: mcp-eval
+rules:
+- apiGroups: [""]
+  resources: [pods, services, configmaps, serviceaccounts, persistentvolumeclaims]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [""]
+  resources: [secrets]
+  verbs: [get, list, create, update, patch, delete]
+- apiGroups: [apps]
+  resources: [deployments, statefulsets, replicasets]
+  verbs: [get, list, watch, create, update, patch, delete]
+- apiGroups: [batch]
+  resources: [jobs]
+  verbs: [get, list, create, delete]
+- apiGroups: [networking.k8s.io]
+  resources: [networkpolicies]
+  verbs: [get, list, create, update, patch, delete]
+- apiGroups: [""]
+  resources: [resourcequotas, limitranges]
+  verbs: [get, list, create, update, patch, delete]
+- apiGroups: [""]
+  resources: [pods/log, events]
+  verbs: [get, list]
+- apiGroups: [""]
+  resources: [pods/exec]
+  verbs: [create]
+```
+
+### 4. RBAC: read the evaluation Secrets
+
+Every server ServiceAccount (the group `system:serviceaccounts:mcp-eval`) can read
+the shared Secrets in `default`, so tasks can copy them into the run namespace.
+
+```yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: mcp-eval-secret-r
+  namespace: default
+  labels:
+    app.kubernetes.io/name: mcp-eval
+rules:
+- apiGroups: [""]
+  resourceNames:
+  - mcp-eval-llm-agent
+  - mcp-eval-llm-judge
+  - mcp-eval-compass
+  - mcp-eval-ca
+  resources: [secrets]
+  verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: mcp-eval-secret-rb
+  namespace: default
+  labels:
+    app.kubernetes.io/name: mcp-eval
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: Role
+  name: mcp-eval-secret-r
+subjects:
+- kind: Group
+  apiGroup: rbac.authorization.k8s.io
+  name: system:serviceaccounts:mcp-eval
+```
+
+### 5. Secrets
+
+| Secret | Keys | Required | Used by |
+|--------|------|----------|---------|
+| `mcp-eval-llm-agent` | `openai-api-key`, `openai-base-url`, `anthropic-api-key`, `anthropic-base-url`, `model-name` | For behavioral eval | LLM that runs the evaluation scenarios (fill only the active provider) |
+| `mcp-eval-llm-judge` | `openai-api-key`, `openai-base-url`, `anthropic-api-key`, `anthropic-base-url`, `model-name` | For behavioral eval | LLM that judges the scenario results. Currently only `model-name` is used; the API keys and base URLs are inherited from the agent Secret |
+| `mcp-eval-compass` | `api-key`, `compass-url` | For Compass publishing | Compass access for publishing results |
+| `mcp-eval-ca` | `ca.crt` | Optional | Private CA for internal endpoints; otherwise system CAs are used |
+
+#### Example: create the Secrets
+
+```bash
+oc create secret generic mcp-eval-llm-agent --namespace=default \
+  --from-literal=openai-api-key='<api-key>' \
+  --from-literal=openai-base-url='<openai-compatible-endpoint>/v1' \
+  --from-literal=anthropic-api-key='' \
+  --from-literal=anthropic-base-url='' \
+  --from-literal=model-name='openai:<model>'
+
+oc create secret generic mcp-eval-llm-judge --namespace=default \
+  --from-literal=openai-api-key='<api-key>' \
+  --from-literal=openai-base-url='<openai-compatible-endpoint>/v1' \
+  --from-literal=anthropic-api-key='' \
+  --from-literal=anthropic-base-url='' \
+  --from-literal=model-name='openai:<judge-model>'
+
+oc create secret generic mcp-eval-compass --namespace=default \
+  --from-literal=api-key='<compass-api-key>' \
+  --from-literal=compass-url='<compass-soundcheck-url>'
+
+oc create secret generic mcp-eval-ca --namespace=default \
+  --from-file=ca.crt=<path-to-ca-certificate>
+```
+
+## Onboarding an MCP server
+
+For each MCP server:
+
+1. **Create the server's ServiceAccount and a kubeconfig for it.** No RBAC is
+   needed; the ServiceAccount gets its permissions from the
+   [setup](#target-cluster-setup).
+
+   Use a long-lived ServiceAccount token Secret. A token from `oc create token`
+   expires and would break the MCP server's pipelines.
+
+   Log in to the target cluster as cluster-admin and set the variables at the
+   top of the snippet:
+   - `SERVER`: the MCP server's name, which is its repository name
+     (`{{repo_name}}` in the Konflux build pipeline). The evaluation tasks call it
+     `component-name`.
+   - `API_URL`: the target cluster API URL (`oc whoami --show-server`).
+
+   ```bash
+   SERVER=<mcp-server-name>
+   API_URL=<target-api-url>
+   CLUSTER_NAME=mcp-eval-target
+   SA=mcp-eval-${SERVER}-sa
+   KC=mcp-eval-${SERVER}.kubeconfig
+
+   oc apply -f - <<EOF
+   apiVersion: v1
+   kind: ServiceAccount
+   metadata:
+     name: ${SA}
+     namespace: mcp-eval
+     labels:
+       app.kubernetes.io/name: mcp-eval
+       abevalflow/server: ${SERVER}
+   ---
+   apiVersion: v1
+   kind: Secret
+   metadata:
+     name: ${SA}-token
+     namespace: mcp-eval
+     labels:
+       app.kubernetes.io/name: mcp-eval
+       abevalflow/server: ${SERVER}
+     annotations:
+       kubernetes.io/service-account.name: ${SA}
+   type: kubernetes.io/service-account-token
+   EOF
+
+   # Wait until the token is filled in
+   until TOKEN=$(oc get secret ${SA}-token -n mcp-eval \
+     -o jsonpath='{.data.token}' | base64 -d) && [ -n "$TOKEN" ]; do sleep 1; done
+
+   # Save the cluster CA certificate
+   oc get secret ${SA}-token -n mcp-eval \
+     -o jsonpath='{.data.ca\.crt}' | base64 -d > ca.crt
+
+   oc config --kubeconfig="$KC" set-cluster "$CLUSTER_NAME" --server="$API_URL" \
+     --certificate-authority=ca.crt --embed-certs=true
+   oc config --kubeconfig="$KC" set-credentials "$SA" --token="$TOKEN"
+   oc config --kubeconfig="$KC" set-context "$CLUSTER_NAME" --cluster="$CLUSTER_NAME" \
+     --user="$SA" --namespace=default
+   oc config --kubeconfig="$KC" use-context "$CLUSTER_NAME"
+
+   oc --kubeconfig="$KC" auth can-i create namespaces   # must print "yes"
+   ```
+
+   The snippet creates two files in your current directory: `ca.crt` and
+   `mcp-eval-<mcp-server-name>.kubeconfig`. The CA is embedded in the
+   kubeconfig, so you can delete `ca.crt`.
+
+2. **Hand the kubeconfig to the MCP server owners.** They store it as the Secret
+   `mcp-eval-target-kubeconfig` in their Konflux tenant namespace, as
+   described in the user guide.
+3. **Point the owners to the
+   [user guide prerequisites](mcp-evaluation-usage.md#prerequisites)** for
+   everything else they must set up.
+
+## Operations
+
+### Find or remove leftover namespaces
+
+`teardown-namespace` runs in the `finally` block, but a cancelled or crashed
+PipelineRun can leave a namespace behind. Per-run namespaces are labeled:
+
+```bash
+oc get namespaces -l abevalflow/type=mcp-eval                # all servers
+oc get namespaces -l abevalflow/server=<mcp-server-name>   # one server only
+oc delete namespace <mcp-eval-...>                         # remove one
+```
+
+### Rotate a credential
+
+Replace the Secret in `default` (`oc create secret ... --dry-run=client -o yaml | oc apply -f -`).
+Per-run namespaces copy credentials at run time, so the next run picks up the
+new value; no pipeline change is needed. To rotate an MCP server kubeconfig,
+delete its `mcp-eval-<mcp-server-name>-sa-token` Secret in `mcp-eval` (this revokes the token),
+repeat [onboarding](#onboarding-an-mcp-server) step 1, and have the owners update
+`mcp-eval-target-kubeconfig`.
+
+### Offboard an MCP server
+
+Delete the server's ServiceAccount and token Secret, then any namespaces it left
+behind:
+
+```bash
+oc delete serviceaccount,secret -n mcp-eval -l abevalflow/server=<mcp-server-name>
+oc delete namespace -l abevalflow/server=<mcp-server-name>
+```
+
+### Publish a new task version
+
+Each task is published as a versioned bundle at
+`quay.io/ecosystem-appeng/konflux-skill-evaluation/<task>:<version>`, which is
+what MCP server pipelines reference in their `.tekton/*.yaml` files. After
+publishing a new version, MCP server owners update the tag there. Existing pipelines keep using the version
+they reference.
+
+If a new version changes the target cluster resources the tasks rely on (for
+example a renamed ClusterRole or ServiceAccount), create the new resources on
+the target cluster **before** announcing the version, and keep the old ones
+until no pipeline uses the previous version.
