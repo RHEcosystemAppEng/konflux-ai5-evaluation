@@ -416,10 +416,13 @@ For each MCP server:
    - `SERVER`: the MCP server's name, which is its repository name
      (`{{repo_name}}` in the Konflux build pipeline). The evaluation tasks call it
      `component-name`.
+   - `ORG`: the organization that owns the MCP server's repository. It is
+     recorded on the ServiceAccount to tell apart servers with the same name.
    - `API_URL`: the target cluster API URL (`oc whoami --show-server`).
 
    ```bash
    SERVER=<mcp-server-name>
+   ORG=<github-org>
    API_URL=<target-api-url>
    CLUSTER_NAME=mcp-eval-target
    SA=mcp-eval-${SERVER}-sa
@@ -427,7 +430,8 @@ For each MCP server:
 
    # Warn if this server is already onboarded
    if oc get sa ${SA} -n mcp-eval >/dev/null 2>&1; then
-     echo "WARNING: MCP server '${SERVER}' is already onboarded (ServiceAccount ${SA} exists)." >&2
+     OWNER=$(oc get sa ${SA} -n mcp-eval -o jsonpath='{.metadata.annotations.abevalflow/org}')
+     echo "WARNING: MCP server '${SERVER}' is already onboarded for organization '${OWNER}'." >&2
    fi
 
    oc create -f - <<EOF
@@ -439,6 +443,8 @@ For each MCP server:
      labels:
        app.kubernetes.io/name: mcp-eval
        abevalflow/server: ${SERVER}
+     annotations:
+       abevalflow/org: ${ORG}
    ---
    apiVersion: v1
    kind: Secret
