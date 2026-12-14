@@ -37,6 +37,8 @@ spec:
               value: /tmp
             - name: DRY_RUN
               value: "${DRY_RUN}"
+            - name: FACT_SCHEMA_PATH
+              value: "/opt/schemas/${FACT_SCHEMA}"
             - name: COMPASS_API_KEY
               valueFrom:
                 secretKeyRef:

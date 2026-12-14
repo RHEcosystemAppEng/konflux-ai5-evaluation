@@ -3,9 +3,8 @@
 Publishes pre-built fact payload JSON files to Compass SoundCheck. The task
 copies Compass credentials into the ephemeral evaluation namespace, mounts
 the fact files through a temporary ConfigMap, and runs the publisher as a Job
-on the target cluster. The task owns its Compass fact validator and fact
-schema; it does not import generation code. Publishing defaults to dry-run
-mode.
+on the target cluster. The publisher validates facts using the schema in the
+shared MCP image. Publishing defaults to dry-run mode.
 
 ## Parameters
 
@@ -13,6 +12,7 @@ mode.
 |---|---|---|---|
 | mcp-eval-image | Image containing the publisher code and Job template | `quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1` | false |
 | facts-dir | Workspace-relative directory containing fact payload JSON files | `facts` | false |
+| fact-schema | Compass fact JSON Schema filename in `/opt/schemas` | `compass_fact_schema.json` | false |
 | namespace-name | Ephemeral namespace on the target cluster | | true |
 | compass-secret | Secret containing `api-key`, `compass-url`, and `entity-ref` | `mcp-eval-compass` | false |
 | secrets-namespace | Target-cluster namespace containing the Compass Secret | `default` | false |

@@ -5,18 +5,34 @@ import json
 import os
 from datetime import datetime
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import yaml
+from jsonschema import Draft202012Validator, ValidationError
 from sqlalchemy import create_engine, text
 
 
-PHASES = ("static-eval", "conformance-eval", "behavioral-eval")
-SOURCES = {
-    "static-eval": "pipeline",
-    "conformance-eval": "probe",
-    "behavioral-eval": "mcpchecker",
-}
+def load_summaries(report_dir: Path) -> list[dict]:
+    schema_path = Path(os.environ.get("REPORT_SCHEMA_PATH", "/opt/schemas/mcp_eval_report_schema.json"))
+    validator = Draft202012Validator(json.loads(schema_path.read_text()))
+    summaries = {}
+    for path in sorted(report_dir.iterdir()):
+        if not path.is_file():
+            continue
+        try:
+            summary = json.loads(path.read_bytes())
+            validator.validate(summary)
+        except (ValueError, ValidationError) as error:
+            detail = error.message if isinstance(error, ValidationError) else str(error)
+            raise ValueError(f"Invalid MCP phase summary {path}: {detail}") from None
+        phase = summary["phase"]
+        if phase in summaries:
+            raise ValueError(f"Duplicate phase {phase!r} in {path}")
+        summaries[phase] = summary
+
+    if not summaries:
+        raise FileNotFoundError(f"No MCP phase summaries found in {report_dir}")
+    return list(summaries.values())
 
 
 def check_status(entry: dict) -> str:
@@ -28,20 +44,16 @@ def check_status(entry: dict) -> str:
 
 def load_compass_identifiers(
     facts_dir: Path, scorecard_path: Path
-) -> tuple[str | None, dict[tuple[str, str], str]]:
-    """Return the entityRef and (phase, check) -> factRef of generated facts."""
+) -> tuple[str | None, dict[tuple[str, str], tuple[str, str]]]:
+    """Return the shared entity and each check's fact and entity references."""
     if not facts_dir.is_dir():
         print(f"No facts directory at {facts_dir}; storing without Compass identifiers")
         return None, {}
 
-    entity_refs = set()
-    fact_refs = set()
+    entity_by_fact_ref: dict[str, str] = {}
     for path in sorted(facts_dir.glob("*.json")):
         for fact in json.loads(path.read_text())["facts"]:
-            entity_refs.add(fact["entityRef"])
-            fact_refs.add(fact["factRef"])
-    if len(entity_refs) > 1:
-        raise ValueError(f"Expected one entityRef in {facts_dir}, found {sorted(entity_refs)}")
+            entity_by_fact_ref[fact["factRef"]] = fact["entityRef"]
 
     checks_by_fact_ref = {}
     scorecard = yaml.safe_load(scorecard_path.read_text())
@@ -54,12 +66,16 @@ def load_compass_identifiers(
                 raise ValueError(f"Duplicate fact_ref {fact_ref} in {scorecard_path}")
             checks_by_fact_ref[fact_ref] = (phase, check_id)
 
-    unknown = fact_refs - checks_by_fact_ref.keys()
+    unknown = entity_by_fact_ref.keys() - checks_by_fact_ref.keys()
     if unknown:
         raise ValueError(f"Fact refs missing from {scorecard_path}: {sorted(unknown)}")
 
-    entity_ref = next(iter(entity_refs), None)
-    return entity_ref, {checks_by_fact_ref[ref]: ref for ref in fact_refs}
+    entity_refs = set(entity_by_fact_ref.values())
+    entity_ref = next(iter(entity_refs)) if len(entity_refs) == 1 else None
+    return entity_ref, {
+        checks_by_fact_ref[ref]: (ref, entity)
+        for ref, entity in entity_by_fact_ref.items()
+    }
 
 
 def main() -> None:
@@ -71,39 +87,22 @@ def main() -> None:
     parser.add_argument("--git-url", required=True)
     parser.add_argument("--commit-sha", required=True)
     parser.add_argument("--pipeline-run-id", required=True)
+    parser.add_argument("--pipeline-run-uid", type=UUID, required=True)
     parser.add_argument("--started-at", type=datetime.fromisoformat, required=True)
     args = parser.parse_args()
 
-    summaries = []
-    for phase in PHASES:
-        path = args.report_dir / f"{phase}-summary.json"
-        if not path.is_file():
-            continue
-        summary = json.loads(path.read_text())
-        if summary["phase"] != phase:
-            raise ValueError(f"Expected phase {phase} in {path}")
-        summaries.append(summary)
-
-    if not summaries:
-        raise FileNotFoundError(f"No MCP phase summaries found in {args.report_dir}")
-
-    phases_found = {summary["phase"] for summary in summaries}
-    if any(
+    summaries = load_summaries(args.report_dir)
+    overall_status = "fail" if any(
         check_status(entry) == "fail"
         for summary in summaries
         for entry in summary["checks"]
-    ):
-        overall_status = "fail"
-    elif not {"static-eval", "conformance-eval"} <= phases_found:
-        overall_status = "incomplete"
-    else:
-        overall_status = "pass"
+    ) else "pass"
 
-    entity_ref, fact_refs = load_compass_identifiers(args.facts_dir, args.scorecard_config)
+    entity_ref, compass_refs = load_compass_identifiers(args.facts_dir, args.scorecard_config)
     stored_checks = {
         (summary["phase"], entry["check"]) for summary in summaries for entry in summary["checks"]
     }
-    unmatched = fact_refs.keys() - stored_checks
+    unmatched = compass_refs.keys() - stored_checks
     if unmatched:
         raise ValueError(f"Generated facts have no matching check summary: {sorted(unmatched)}")
 
@@ -133,11 +132,11 @@ def main() -> None:
                 INSERT INTO public.mcp_evaluations
                     (id, component_id, run_id, commit_sha, status, entity_ref, started_at)
                 VALUES (:id, :component_id, :run_id, :commit_sha, :status, :entity_ref, :started_at)
-                ON CONFLICT (run_id) DO NOTHING
+                ON CONFLICT (id) DO NOTHING
                 RETURNING id
             """),
             {
-                "id": uuid4(),
+                "id": args.pipeline_run_uid,
                 "component_id": component_id,
                 "run_id": args.pipeline_run_id,
                 "commit_sha": args.commit_sha,
@@ -171,15 +170,16 @@ def main() -> None:
 
             for entry in summary["checks"]:
                 status = check_status(entry)
+                fact_ref, check_entity_ref = compass_refs.get((summary["phase"], entry["check"]), (None, None))
 
                 db.execute(
                     text("""
                         INSERT INTO public.mcp_check_results
                             (id, phase_result_id, check_id, status, passed,
-                             score, source, message, findings_count, fact_ref)
+                             score, source, message, findings_count, fact_ref, entity_ref)
                         VALUES
                             (:id, :phase_result_id, :check_id, :status, :passed,
-                             :score, :source, :message, :findings_count, :fact_ref)
+                             :score, :source, :message, :findings_count, :fact_ref, :entity_ref)
                     """),
                     {
                         "id": uuid4(),
@@ -188,10 +188,11 @@ def main() -> None:
                         "status": status,
                         "passed": None if status == "not_evaluated" else status == "pass",
                         "score": None if status == "not_evaluated" else entry.get("score"),
-                        "source": entry.get("source") or SOURCES[summary["phase"]],
+                        "source": entry.get("source"),
                         "message": entry.get("message") or "",
                         "findings_count": entry.get("findings"),
-                        "fact_ref": fact_refs.get((summary["phase"], entry["check"])),
+                        "fact_ref": fact_ref,
+                        "entity_ref": check_entity_ref,
                     },
                 )
 
