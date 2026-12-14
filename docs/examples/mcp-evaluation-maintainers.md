@@ -425,6 +425,11 @@ For each MCP server:
    SA=mcp-eval-${SERVER}-sa
    KC=mcp-eval-${SERVER}.kubeconfig
 
+   # Warn if this server is already onboarded
+   if oc get sa ${SA} -n mcp-eval >/dev/null 2>&1; then
+     echo "WARNING: MCP server '${SERVER}' is already onboarded (ServiceAccount ${SA} exists)." >&2
+   fi
+
    oc create -f - <<EOF
    apiVersion: v1
    kind: ServiceAccount
