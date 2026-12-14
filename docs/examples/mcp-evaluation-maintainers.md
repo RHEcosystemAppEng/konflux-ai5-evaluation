@@ -17,7 +17,7 @@ by the MCP server evaluation pipelines, who onboard MCP servers to it. Pipeline 
 flowchart LR
   subgraph konflux["Konflux tenant namespace of the MCP server"]
     pr["PipelineRun<br/>(evaluation tasks)"]
-    kc[/"Secret<br/>mcp-eval-target-kubeconfig"/]
+    kc[/"Secret<br/>mcp-eval-#lt;mcp-server-name#gt;-kubeconfig"/]
     ips[/"Secret<br/>image-pull-secret"/]
     git[/"Secret<br/>git-secret"/]
   end
@@ -471,7 +471,7 @@ For each MCP server:
    kubeconfig, so you can delete `ca.crt`.
 
 2. **Hand the kubeconfig to the MCP server owners.** They store it as the Secret
-   `mcp-eval-target-kubeconfig` in their Konflux tenant namespace, as
+   `mcp-eval-<mcp-server-name>-kubeconfig` in their Konflux tenant namespace, as
    described in the user guide.
 3. **Point the owners to the
    [user guide prerequisites](mcp-evaluation-usage.md#prerequisites)** for
@@ -497,7 +497,7 @@ Per-run namespaces copy credentials at run time, so the next run picks up the
 new value; no pipeline change is needed. To rotate an MCP server kubeconfig,
 delete its `mcp-eval-<mcp-server-name>-sa-token` Secret in `mcp-eval` (this revokes the token),
 repeat [onboarding](#onboarding-an-mcp-server) step 1, and have the owners update
-`mcp-eval-target-kubeconfig`.
+`mcp-eval-<mcp-server-name>-kubeconfig`.
 
 ### Offboard an MCP server
 
