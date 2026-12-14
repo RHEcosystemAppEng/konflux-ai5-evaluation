@@ -425,7 +425,7 @@ For each MCP server:
    SA=mcp-eval-${SERVER}-sa
    KC=mcp-eval-${SERVER}.kubeconfig
 
-   oc apply -f - <<EOF
+   oc create -f - <<EOF
    apiVersion: v1
    kind: ServiceAccount
    metadata:
