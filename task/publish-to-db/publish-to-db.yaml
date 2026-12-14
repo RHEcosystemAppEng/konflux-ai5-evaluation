@@ -7,10 +7,11 @@ metadata:
     app.kubernetes.io/name: abevalflow
     app.kubernetes.io/component: konflux
 spec:
-  description: Store MCP phase summaries in the evaluation Postgres database.
+  description: Store MCP phase summaries in PostgreSQL from a Job on the target cluster.
   params:
     - name: mcp-eval-image
       type: string
+      default: "quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1"
       description: MCP evaluation image containing the database writer.
     - name: summary-dir
       type: string
@@ -22,10 +23,14 @@ spec:
       description: Workspace-relative directory containing generated Compass facts.
     - name: scorecard-config
       type: string
-      default: config/scorecard.yaml
+      default: scorecard.yaml
       description: >-
-        Scorecard path relative to the generate-compass-facts module. Use the
-        same value as the generate-compass-facts Task.
+        Scorecard YAML filename in /opt/config. Use the same
+        scorecard as the generate-compass-facts Task.
+    - name: report-schema
+      type: string
+      default: mcp_eval_report_schema.json
+      description: Phase summary JSON Schema filename in /opt/schemas.
     - name: component-name
       type: string
       description: MCP component name from the Konflux Snapshot.
@@ -38,53 +43,109 @@ spec:
     - name: pipeline-run-id
       type: string
       description: Name of the evaluation PipelineRun.
+    - name: namespace-name
+      type: string
+      description: Ephemeral namespace on the target cluster.
     - name: database-secret
       type: string
-      description: Secret with database-url and optional database-tls-route-host.
-    - name: ca-bundle-configmap
+      default: mcp-eval-db
+      description: Target-cluster Secret with database-url and optional database-tls-route-host.
+    - name: ca-secret
       type: string
-      default: trusted-ca-bundle
-      description: Optional Konflux ConfigMap containing ca-bundle.crt for the DB Route.
-    - name: insecure-ssl
+      default: mcp-eval-db-ca
+      description: Target-cluster Secret with ca.crt for the DB Route. An empty name uses system trust.
+    - name: secrets-namespace
       type: string
-      default: 'false'
-      description: Skip certificate and hostname verification for the DB Route.
+      default: default
+      description: Namespace of the maintainer-owned Secrets on the target cluster.
+    - name: job-timeout
+      type: string
+      default: "300"
+      description: Timeout in seconds for the writer Job.
   workspaces:
     - name: reports
-      description: Workspace containing the phase summaries.
+      description: Workspace containing the phase summaries and facts.
+    - name: target-kubeconfig
+      description: Target cluster credentials in a file named kubeconfig.
   volumes:
-    - name: trusted-ca
-      configMap:
-        name: $(params.ca-bundle-configmap)
-        optional: true
+    - name: job-files
+      emptyDir: {}
+  stepTemplate:
+    computeResources:
+      requests:
+        cpu: 100m
+        memory: 128Mi
+      limits:
+        cpu: 500m
+        memory: 512Mi
   steps:
-    - name: store
+    - name: prepare-job
       image: $(params.mcp-eval-image)
       imagePullPolicy: Always
       volumeMounts:
-        - name: trusted-ca
-          mountPath: /var/trusted-ca
-          readOnly: true
+        - name: job-files
+          mountPath: /mnt/db-job
       env:
-        - name: DATABASE_URL
-          valueFrom:
-            secretKeyRef:
-              name: $(params.database-secret)
-              key: database-url
-        - name: DB_TLS_ROUTE_HOST
-          valueFrom:
-            secretKeyRef:
-              name: $(params.database-secret)
-              key: database-tls-route-host
-              optional: true
-        - name: DB_INSECURE_SSL
-          value: $(params.insecure-ssl)
-        - name: SUMMARY_DIR
-          value: $(params.summary-dir)
+        - name: TASK_NAME
+          value: $(context.task.name)
+        - name: TASK_RUN_NAMESPACE
+          value: $(context.taskRun.namespace)
+        - name: PIPELINE_RUN_ID
+          value: $(params.pipeline-run-id)
+        - name: JOB_NAME
+          value: publish-db-$(context.taskRun.uid)
+        - name: IMAGE
+          value: $(params.mcp-eval-image)
+        - name: JOB_TIMEOUT
+          value: $(params.job-timeout)
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+
+        TASK_NAME_NO_TA="${TASK_NAME%-oci-ta}"
+        export TASK_MODULE="${TASK_NAME_NO_TA//-/_}"
+        if [[ ! "$JOB_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
+          echo "job-timeout must be a positive integer" >&2
+          exit 1
+        fi
+
+        python3 "/opt/${TASK_MODULE}/scripts/get_pipeline_run_metadata.py" \
+          "$PIPELINE_RUN_ID" "$TASK_RUN_NAMESPACE" > /mnt/db-job/pipeline-run-metadata
+
+        # shellcheck disable=SC2016
+        envsubst '$JOB_NAME $IMAGE $JOB_TIMEOUT' \
+          < "/opt/${TASK_MODULE}/templates/publish-to-db-job.yaml" \
+          > /mnt/db-job/job.yaml
+        printf '%s\n' "$TASK_MODULE" > /mnt/db-job/task-module
+
+    - name: run-writer-job
+      image: registry.redhat.io/openshift4/ose-cli:latest@sha256:26c4d0d617e5d6de9adf5f49d0957d24e9530ea0261ac3d6852d747adb825324
+      volumeMounts:
+        - name: job-files
+          mountPath: /mnt/db-job
+      env:
+        - name: KUBECONFIG
+          value: $(workspaces.target-kubeconfig.path)/kubeconfig
+        - name: NAMESPACE
+          value: $(params.namespace-name)
+        - name: SECRETS_NAMESPACE
+          value: $(params.secrets-namespace)
+        - name: DATABASE_SECRET
+          value: $(params.database-secret)
+        - name: CA_SECRET
+          value: $(params.ca-secret)
+        - name: JOB_NAME
+          value: publish-db-$(context.taskRun.uid)
+        - name: JOB_TIMEOUT
+          value: $(params.job-timeout)
+        - name: REPORT_DIR
+          value: $(workspaces.reports.path)/$(params.summary-dir)
         - name: FACTS_DIR
-          value: $(params.facts-dir)
+          value: $(workspaces.reports.path)/$(params.facts-dir)
         - name: SCORECARD_CONFIG
           value: $(params.scorecard-config)
+        - name: REPORT_SCHEMA
+          value: $(params.report-schema)
         - name: COMPONENT_NAME
           value: $(params.component-name)
         - name: GIT_URL
@@ -97,97 +158,91 @@ spec:
         #!/usr/bin/env bash
         set -euo pipefail
 
-        STARTED_AT=$(python3 - "$PIPELINE_RUN_ID" "$(context.taskRun.namespace)" <<'PY'
-        import sys
-        from kubernetes import client, config
-
-        config.load_incluster_config()
-        run = client.CustomObjectsApi().get_namespaced_custom_object(
-            group="tekton.dev",
-            version="v1",
-            namespace=sys.argv[2],
-            plural="pipelineruns",
-            name=sys.argv[1],
-            _request_timeout=30,
-        )
-        started_at = (run.get("status") or {}).get("startTime")
-        if not started_at:
-            raise SystemExit(f"PipelineRun {sys.argv[2]}/{sys.argv[1]} has no status.startTime")
-        print(started_at)
-        PY
-        )
-
-        if [ -n "${DB_TLS_ROUTE_HOST:-}" ]; then
-          python3 - "$DB_TLS_ROUTE_HOST" <<'PY' &
-        import os
-        import socket
-        import ssl
-        import sys
-        import threading
-
-        route_host = sys.argv[1]
-        context = ssl.create_default_context()
-        ca_bundle = "/var/trusted-ca/ca-bundle.crt"
-        if os.environ.get("DB_INSECURE_SSL") == "true":
-            context.check_hostname = False
-            context.verify_mode = ssl.CERT_NONE
-        elif os.path.isfile(ca_bundle):
-            context.load_verify_locations(cafile=ca_bundle)
-
-        def relay(source, destination):
-            try:
-                while data := source.recv(65536):
-                    destination.sendall(data)
-            except OSError:
-                pass
-            finally:
-                try:
-                    destination.shutdown(socket.SHUT_WR)
-                except OSError:
-                    pass
-
-        def handle(connection):
-            try:
-                upstream = socket.create_connection((route_host, 443))
-                upstream = context.wrap_socket(upstream, server_hostname=route_host)
-            except Exception as error:
-                print(f"DB tunnel connection failed: {error}", flush=True)
-                connection.close()
-                return
-            first = threading.Thread(target=relay, args=(connection, upstream), daemon=True)
-            second = threading.Thread(target=relay, args=(upstream, connection), daemon=True)
-            first.start()
-            second.start()
-            first.join()
-            second.join()
-            connection.close()
-            upstream.close()
-
-        listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        listener.bind(("127.0.0.1", 5432))
-        listener.listen(20)
-        while True:
-            connection, _ = listener.accept()
-            threading.Thread(target=handle, args=(connection,), daemon=True).start()
-        PY
-          for attempt in $(seq 1 20); do
-            python3 -c "import socket; socket.create_connection(('127.0.0.1', 5432), 1).close()" \
-              2>/dev/null && break
-            if [ "$attempt" -eq 20 ]; then
-              echo "DB TLS tunnel did not start on 127.0.0.1:5432" >&2
-              exit 1
-            fi
-            sleep 0.5
-          done
+        SCORECARD_CONFIG="${SCORECARD_CONFIG#config/}"
+        if [[ ! "$SCORECARD_CONFIG" =~ ^[[:alnum:]_][[:alnum:]_.-]*$ || ! "$REPORT_SCHEMA" =~ ^[[:alnum:]_][[:alnum:]_.-]*$ ]]; then
+          echo "scorecard-config and report-schema must be filenames" >&2
+          exit 1
         fi
 
-        python3 /opt/publish_to_db/scripts/store_mcp_results.py \
-          --report-dir "$(workspaces.reports.path)/$SUMMARY_DIR" \
-          --facts-dir "$(workspaces.reports.path)/$FACTS_DIR" \
-          --scorecard-config "/opt/generate_compass_facts/$SCORECARD_CONFIG" \
-          --component-name "$COMPONENT_NAME" \
-          --git-url "$GIT_URL" \
-          --commit-sha "$COMMIT_SHA" \
-          --pipeline-run-id "$PIPELINE_RUN_ID" \
-          --started-at "$STARTED_AT"
+        target=(oc -n "$NAMESPACE")
+        source=(oc -n "$SECRETS_NAMESPACE")
+        umask 077
+        secret_dir=$(mktemp -d)
+        # shellcheck disable=SC2317
+        cleanup() {
+          "${target[@]}" delete job "$JOB_NAME" --ignore-not-found --wait=false >/dev/null || true
+          "${target[@]}" delete configmap "$JOB_NAME-inputs" "$JOB_NAME-reports" "$JOB_NAME-facts" --ignore-not-found >/dev/null || true
+          "${target[@]}" delete secret "$JOB_NAME-db" "$JOB_NAME-ca" --ignore-not-found >/dev/null || true
+          rm -rf -- "$secret_dir"
+        }
+        trap cleanup EXIT
+
+        database_data=$("${source[@]}" get secret "$DATABASE_SECRET" \
+          -o jsonpath='{.data.database-url}{"|"}{.data.database-tls-route-host}')
+        printf '%s' "${database_data%%|*}" | base64 -d > "$secret_dir/database-url"
+        if [ ! -s "$secret_dir/database-url" ]; then
+          echo "Secret $SECRETS_NAMESPACE/$DATABASE_SECRET is missing database-url" >&2
+          exit 1
+        fi
+        printf '%s' "${database_data#*|}" | base64 -d > "$secret_dir/database-tls-route-host"
+        unset database_data
+        "${target[@]}" create secret generic "$JOB_NAME-db" \
+          --from-file=database-url="$secret_dir/database-url" \
+          --from-file=database-tls-route-host="$secret_dir/database-tls-route-host"
+        if [ -s "$secret_dir/database-tls-route-host" ] && [ -n "$CA_SECRET" ]; then
+          "${source[@]}" get secret "$CA_SECRET" -o jsonpath='{.data.ca\.crt}' \
+            | base64 -d > "$secret_dir/ca.crt"
+          if [ ! -s "$secret_dir/ca.crt" ]; then
+            echo "Secret $SECRETS_NAMESPACE/$CA_SECRET is missing ca.crt" >&2
+            exit 1
+          fi
+          "${target[@]}" create secret generic "$JOB_NAME-ca" --from-file="$secret_dir/ca.crt"
+        fi
+
+        shopt -s nullglob
+        facts_path=/mnt/facts
+        if [ ! -d "$FACTS_DIR" ]; then
+          facts_path=/mnt/facts/absent
+        fi
+
+        read -r started_at run_uid < /mnt/db-job/pipeline-run-metadata
+        "${target[@]}" create configmap "$JOB_NAME-inputs" \
+          --from-literal=TASK_MODULE="$(cat /mnt/db-job/task-module)" \
+          --from-literal=STARTED_AT="$started_at" \
+          --from-literal=PIPELINE_RUN_UID="$run_uid" \
+          --from-literal=FACTS_PATH="$facts_path" \
+          --from-literal=SCORECARD_CONFIG="$SCORECARD_CONFIG" \
+          --from-literal=REPORT_SCHEMA_PATH="/opt/schemas/$REPORT_SCHEMA" \
+          --from-literal=COMPONENT_NAME="$COMPONENT_NAME" \
+          --from-literal=GIT_URL="$GIT_URL" \
+          --from-literal=COMMIT_SHA="$COMMIT_SHA" \
+          --from-literal=PIPELINE_RUN_ID="$PIPELINE_RUN_ID"
+        "${target[@]}" create configmap "$JOB_NAME-reports" --from-file="$REPORT_DIR"
+        facts=()
+        for file in "$FACTS_DIR"/*.json; do
+          facts+=(--from-file="$file")
+        done
+        if [ "${#facts[@]}" -gt 0 ]; then
+          "${target[@]}" create configmap "$JOB_NAME-facts" "${facts[@]}"
+        fi
+
+        "${target[@]}" create -f /mnt/db-job/job.yaml
+        deadline=$((SECONDS + JOB_TIMEOUT + 30))
+        while [ "$SECONDS" -lt "$deadline" ]; do
+          condition=$("${target[@]}" get job "$JOB_NAME" \
+            -o jsonpath='{.status.conditions[?(@.status=="True")].type}')
+          if [[ " $condition " == *" Complete "* ]]; then
+            "${target[@]}" logs "job/$JOB_NAME" || true
+            exit 0
+          fi
+          if [[ " $condition " == *" Failed "* ]]; then
+            "${target[@]}" logs "job/$JOB_NAME" || true
+            echo "DB writer Job $JOB_NAME failed" >&2
+            exit 1
+          fi
+          sleep 2
+        done
+
+        "${target[@]}" logs "job/$JOB_NAME" || true
+        echo "Timed out waiting for DB writer Job $JOB_NAME" >&2
+        exit 1

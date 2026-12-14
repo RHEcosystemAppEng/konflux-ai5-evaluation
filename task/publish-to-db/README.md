@@ -1,8 +1,9 @@
 # publish-to-db task
 
 Stores MCP evaluation phase summaries and their checks in PostgreSQL. The task
-reads the summary files from a shared workspace and uses the PipelineRun name
-as the unique evaluation ID. Repeating a run does not insert duplicate rows.
+reads the summary files from a shared workspace. The evaluation's primary key
+is the PipelineRun UID, so retrying the same run does not duplicate rows.
+The PipelineRun name is stored in `run_id` for lookup.
 
 Have the destination database owner apply
 [sql/001_create_mcp_tables.sql](sql/001_create_mcp_tables.sql) once through
@@ -17,7 +18,7 @@ The role in `database-url` needs `CONNECT` on the database, `USAGE` on
 
 Every run adds new rows; earlier runs are kept as history. The
 `latest_mcp_evaluations` view returns the most recently started evaluation for
-each component, whatever its status, ordered by `started_at` and then `run_id`.
+each component, whatever its status, ordered by `started_at`, `run_id`, and `id`.
 `started_at` is the PipelineRun's `status.startTime`; `stored_at` is the database
 insertion time.
 
@@ -27,28 +28,32 @@ The `mcp_evaluation_history` view returns all evaluations with a calculated
 To correlate results with Compass, the task stores the identifiers taken from
 the generated fact files:
 
-- `mcp_evaluations.entity_ref`: the `entityRef` used for that run.
+- `mcp_evaluations.entity_ref`: the shared `entityRef` when all facts in the run use one entity.
 - `mcp_check_results.fact_ref`: the `factRef` generated for that check.
+- `mcp_check_results.entity_ref`: the `entityRef` from the same fact.
 
-`fact_ref` is NULL for checks that produce no fact, such as `not_evaluated` or
-consumed checks. A stored identifier does not prove that the fact was
-published; `publish-to-compass` may have run in dry-run mode.
+`fact_ref` and `entity_ref` are NULL for checks that produce no fact, such as
+`not_evaluated` or consumed checks. A stored identifier records the generated
+fact. If `publish-to-compass` ran in dry-run mode, the fact stayed local.
 
 ## Parameters
 
 | name | description | default value | required |
 |---|---|---|---|
-| mcp-eval-image | MCP evaluation image containing the database writer | | true |
+| mcp-eval-image | MCP evaluation image containing the database writer and Job template | `quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1` | false |
 | summary-dir | Workspace-relative directory containing phase summary JSON files | `reports` | false |
 | facts-dir | Workspace-relative directory containing generated Compass fact files | `facts` | false |
-| scorecard-config | Scorecard path relative to the generate-compass-facts module; use the same value as that Task | `config/scorecard.yaml` | false |
+| scorecard-config | Scorecard YAML filename in `/opt/config`. Use the same scorecard as `generate-compass-facts`. | `scorecard.yaml` | false |
+| report-schema | Phase summary JSON Schema filename in `/opt/schemas` | `mcp_eval_report_schema.json` | false |
 | component-name | MCP component name from the Snapshot | | true |
 | git-url | MCP component source repository URL | | true |
 | commit-sha | MCP component source revision | | true |
 | pipeline-run-id | Name of the evaluation PipelineRun | | true |
-| database-secret | Secret containing the database connection | | true |
-| ca-bundle-configmap | Optional ConfigMap with trusted certificates at `ca-bundle.crt` | `trusted-ca-bundle` | false |
-| insecure-ssl | Skip certificate and hostname verification for the DB Route | `false` | false |
+| namespace-name | Ephemeral namespace for the writer Job on the target cluster | | true |
+| database-secret | Target-cluster Secret containing the database connection | `mcp-eval-db` | false |
+| ca-secret | Target-cluster Secret containing the DB Route certificate or issuing CA. Use an empty name for system trust. | `mcp-eval-db-ca` | false |
+| secrets-namespace | Namespace containing the database and CA Secrets on the target cluster | `default` | false |
+| job-timeout | Timeout in seconds for the writer Job | `300` | false |
 
 ## Results
 
@@ -59,35 +64,53 @@ or if the database write fails.
 
 | name | description |
 |---|---|
-| reports | Pipeline workspace shared with `generate-compass-facts`, containing `reports/<phase>-summary.json` and the generated `facts/` directory. |
+| reports | Pipeline workspace shared with `generate-compass-facts`, containing phase reports in `reports/` and generated facts in `facts/`. |
+| target-kubeconfig | Credentials for the target cluster in a file named `kubeconfig`. |
 
-The supported phases are `static-eval`, `conformance-eval`, and optional
-`behavioral-eval`. Each summary contains a `checks` array. Missing optional
-phases are omitted; a run with no summaries fails. The task also fails if the
-fact files contain more than one `entityRef`, or a `factRef` that does not
-match a stored check through the scorecard.
+Each file in `summary-dir` must satisfy the MCP phase summary JSON schema.
+The task reads the phase name from the report and rejects duplicate phases.
+An evaluation is `fail` if any check fails and `pass` otherwise. The source of
+each check comes from the report and is NULL when absent.
+
+Each `factRef` must match a stored check through the scorecard.
 
 ## Secrets
 
 | Secret (param) | Keys | Source | Purpose |
 |---|---|---|---|
-| `database-secret` | `database-url`, optional `database-tls-route-host` | Konflux namespace running the Task | Connect to PostgreSQL. |
+| `database-secret` | `database-url`, `egress-endpoints` for `create-namespace`, optional `database-tls-route-host` | `secrets-namespace` on the target cluster | Connect to PostgreSQL. |
+| `ca-secret` | `ca.crt` | `secrets-namespace` on the target cluster | Trust the DB Route certificate when using the TLS tunnel. |
 
 Use the `postgresql+psycopg://` URL scheme for `database-url`.
 
-When `database-tls-route-host` is present, the Task opens a local TLS tunnel
-to port 443 and `database-url` must use `127.0.0.1:5432`. The tunnel verifies
-the Route's certificate and hostname. For a private CA or self-signed
-certificate, provide its trusted PEM in the ConfigMap as `ca-bundle.crt`.
-Set `insecure-ssl` to `"true"` to opt out of verification.
+When `database-tls-route-host` is present, the writer Job opens a local TLS
+tunnel to port 443 and `database-url` must use `127.0.0.1:5432`. The tunnel
+verifies the Route certificate and hostname. For a private CA or self-signed
+certificate, provide its trusted PEM in the `ca-secret` as `ca.crt`.
+
+Pass the same `database-secret` and `secrets-namespace` to
+[`create-namespace`](../create-namespace/README.md). The DB maintainer sets
+`egress-endpoints` in that Secret to the comma-separated IPv4:port pairs the
+writer connects to. For a TLS Route, resolve its hostname from the target
+cluster and list the Route addresses with port 443. Keep the hostname in
+`database-tls-route-host` for TLS verification. The policy allows these
+destinations for pods labeled `abevalflow/database-access=true`.
+
+### Future TODO
+
+Remove the tunnel and `database-tls-route-host` once the writer can use verified
+native PostgreSQL TLS through a TCP LoadBalancer or through a passthrough Route
+with PostgreSQL 17+ and `sslnegotiation=direct`.
 
 ## Usage
 
-The evaluator image must include this task's writer script. Publish the task
-bundle and pin its digest before using it in a production PipelineRun.
+The target-cluster credentials need read access to the source Secrets, access
+to create, read, and delete Jobs, ConfigMaps and copied Secrets in the ephemeral
+namespace, and access to read the Job's pod logs. The Task copies summaries and
+facts into separate ConfigMaps. Each ConfigMap has a 1 MiB limit.
 
 The Task's service account needs `get` access to `pipelineruns.tekton.dev` in
-its namespace to read the PipelineRun's start time. If needed, grant that
+its namespace to read the PipelineRun's start time and UID. If needed, grant that
 permission with these commands. Set both values to match the TaskRun.
 
 ```sh
@@ -109,14 +132,10 @@ kubectl -n "$TASK_NAMESPACE" create rolebinding publish-to-db-reader \
       - name: name
         value: publish-to-db
       - name: bundle
-        value: quay.io/ecosystem-appeng/konflux-skill-evaluation/publish-to-db:0.1.0
+        value: quay.io/ecosystem-appeng/konflux-skill-evaluation/publish-to-db:0.1.0@sha256:7502647fed787650f5c8bcdcffe6b231671ac0b7e0589d5033db38788ec6b5c5
       - name: kind
         value: task
   params:
-    - name: mcp-eval-image
-      value: $(params.MCP_EVAL_IMAGE)
-    - name: facts-dir
-      value: $(tasks.generate-compass-facts.results.facts-dir)
     - name: component-name
       value: $(tasks.parse-snapshot.results.component-name)
     - name: git-url
@@ -125,9 +144,11 @@ kubectl -n "$TASK_NAMESPACE" create rolebinding publish-to-db-reader \
       value: $(tasks.parse-snapshot.results.git-revision)
     - name: pipeline-run-id
       value: $(context.pipelineRun.name)
-    - name: database-secret
-      value: $(params.MCP_DB_SECRET)
+    - name: namespace-name
+      value: $(tasks.create-namespace.results.namespace-name)
   workspaces:
     - name: reports
       workspace: reports
+    - name: target-kubeconfig
+      workspace: target-kubeconfig
 ```

@@ -69,17 +69,19 @@ COPY task/mcp-behavioral-eval/templates   /opt/mcp_behavioral_eval/templates
 # generate-compass-facts → generate_compass_facts
 COPY task/generate-compass-facts/__init__.py /opt/generate_compass_facts/__init__.py
 COPY task/generate-compass-facts/scripts     /opt/generate_compass_facts/scripts
-COPY task/generate-compass-facts/schemas     /opt/generate_compass_facts/schemas
-COPY task/generate-compass-facts/config      /opt/generate_compass_facts/config
 
 # publish-to-compass → publish_to_compass
 COPY task/publish-to-compass/__init__.py /opt/publish_to_compass/__init__.py
 COPY task/publish-to-compass/scripts     /opt/publish_to_compass/scripts
-COPY task/publish-to-compass/schemas     /opt/publish_to_compass/schemas
 COPY task/publish-to-compass/templates   /opt/publish_to_compass/templates
 
 # publish-to-db writer
-COPY task/publish-to-db/scripts/store_mcp_results.py /opt/publish_to_db/scripts/store_mcp_results.py
+COPY task/publish-to-db/scripts /opt/publish_to_db/scripts
+COPY task/publish-to-db/templates /opt/publish_to_db/templates
+
+# Shared MCP evaluation schemas and configuration
+COPY schemas/mcp_eval_report_schema.json schemas/compass_fact_schema.json /opt/schemas/
+COPY config/scorecard.yaml /opt/config/
 
 # /opt for task packages, /opt/agent-eval-harness for abevalflow (from base image)
 ENV PYTHONPATH=/opt:/opt/agent-eval-harness

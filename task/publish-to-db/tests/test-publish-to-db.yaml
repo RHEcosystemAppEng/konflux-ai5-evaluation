@@ -16,7 +16,7 @@ spec:
               name: publish-to-db-test-assets
         steps:
           - name: test-and-create-fixtures
-            image: &mcp-image quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1@sha256:8dcbaab9ac1c5f130e862be3cf4b2080ea40252428dfcc064e0fcd105db57558
+            image: &mcp-image quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1@sha256:bb42682dc82aabf8da097e6f9d40b847d747b6e2c909dd2e3b1df9a504509701
             securityContext:
               runAsUser: 0
             volumeMounts:
@@ -29,13 +29,30 @@ spec:
             script: |
               #!/usr/bin/env bash
               set -euo pipefail
-              python3 -m pip install --no-cache-dir --target "$REPORTS_PATH/.test-deps" \
-                "psycopg[binary]==$(cat /mnt/test-assets/psycopg-version)"
               PYTHONPATH="/mnt/test-assets:${PYTHONPATH:-}" \
                 python3 -m unittest discover -s /mnt/test-assets -p test_store_mcp_results.py -v
+              cat > "$REPORTS_PATH/kubeconfig" <<'YAML'
+              apiVersion: v1
+              kind: Config
+              clusters:
+                - name: kind
+                  cluster:
+                    server: https://kubernetes.default.svc
+                    certificate-authority: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+              contexts:
+                - name: kind
+                  context:
+                    cluster: kind
+                    user: pipeline
+              current-context: kind
+              users:
+                - name: pipeline
+                  user:
+                    tokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+              YAML
               mkdir -p "$REPORTS_PATH/reports" "$REPORTS_PATH/facts"
-              cat > "$REPORTS_PATH/reports/static-eval-summary.json" <<'JSON'
-              {"phase":"static-eval","passed":true,"checks":[{"check":"mcp-secrets","passed":true,"score":1}]}
+              cat > "$REPORTS_PATH/reports/transport.report" <<'JSON'
+              {"phase":"transport-audit","passed":true,"checks":[{"check":"transport","passed":true,"score":1}]}
               JSON
               cat > "$REPORTS_PATH/reports/conformance-eval-summary.json" <<'JSON'
               {"phase":"conformance-eval","passed":false,"checks":[
@@ -71,8 +88,14 @@ spec:
           value: $(context.pipelineRun.name)
         - name: database-secret
           value: publish-to-db-test
+        - name: namespace-name
+          value: $(context.pipelineRun.namespace)-writer
+        - name: secrets-namespace
+          value: $(context.pipelineRun.namespace)
       workspaces: &publish-workspace
         - name: reports
+          workspace: tests-workspace
+        - name: target-kubeconfig
           workspace: tests-workspace
 
     - name: publish-retry
@@ -94,6 +117,8 @@ spec:
                 value: mcp_test
               - name: PGUSER
                 value: postgres
+              - name: PIPELINE_RUN_UID
+                value: $(context.pipelineRun.uid)
               - name: PGPASSWORD
                 valueFrom:
                   secretKeyRef:
@@ -102,6 +127,8 @@ spec:
             script: |
               #!/bin/sh
               set -eu
+              stored_uid=$(psql -XAt -v ON_ERROR_STOP=1 -c 'SELECT id FROM public.mcp_evaluations')
+              test "$stored_uid" = "$PIPELINE_RUN_UID"
               psql -X -v ON_ERROR_STOP=1 <<'SQL'
               DO $$
               BEGIN
@@ -113,6 +140,11 @@ spec:
                 END IF;
 
                 IF NOT EXISTS (
+                  SELECT 1 FROM public.mcp_phase_results WHERE phase = 'transport-audit'
+                ) THEN RAISE EXCEPTION 'Expected the new phase from the renamed report';
+                END IF;
+
+                IF NOT EXISTS (
                   SELECT 1 FROM public.mcp_evaluations
                   WHERE status = 'pass' AND entity_ref = 'mcpserver:ai5-marketplace/test-mcp'
                 ) THEN RAISE EXCEPTION 'Expected a passing evaluation with its Compass entity';
@@ -121,13 +153,14 @@ spec:
                 IF NOT EXISTS (
                   SELECT 1 FROM public.mcp_check_results
                   WHERE check_id = 'http-support' AND fact_ref = 'abevalflow:default/mcp_http_support'
+                    AND entity_ref = 'mcpserver:ai5-marketplace/test-mcp'
                 ) THEN RAISE EXCEPTION 'Missing Compass fact reference';
                 END IF;
 
                 IF NOT EXISTS (
                   SELECT 1 FROM public.mcp_check_results
                   WHERE check_id = 'tool-annotations' AND status = 'not_evaluated'
-                    AND passed IS NULL AND score IS NULL AND fact_ref IS NULL
+                    AND passed IS NULL AND score IS NULL AND fact_ref IS NULL AND entity_ref IS NULL
                 ) THEN RAISE EXCEPTION 'Expected NULL fields for the unevaluated check';
                 END IF;
               END

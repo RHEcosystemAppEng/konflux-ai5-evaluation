@@ -1,0 +1,84 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ${JOB_NAME}
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: ${JOB_TIMEOUT}
+  template:
+    metadata:
+      labels:
+        abevalflow/database-access: "true"
+    spec:
+      automountServiceAccountToken: false
+      restartPolicy: Never
+      containers:
+        - name: writer
+          image: ${IMAGE}
+          imagePullPolicy: Always
+          command: ["/bin/bash", "-c"]
+          args:
+            - |
+              set -euo pipefail
+
+              if [ -n "$DB_TLS_ROUTE_HOST" ]; then
+                python3 "/opt/${TASK_MODULE}/scripts/db_tls_tunnel.py" "$DB_TLS_ROUTE_HOST" &
+                tunnel_pid=$!
+                trap 'kill "$tunnel_pid" 2>/dev/null || true' EXIT
+                for attempt in $(seq 1 20); do
+                  python3 -c "import socket; socket.create_connection(('127.0.0.1', 5432), 1).close()" \
+                    2>/dev/null && break
+                  if [ "$attempt" -eq 20 ]; then
+                    echo "DB TLS tunnel did not start on 127.0.0.1:5432" >&2
+                    exit 1
+                  fi
+                  sleep 0.5
+                done
+              fi
+
+              python3 "/opt/${TASK_MODULE}/scripts/store_mcp_results.py" \
+                --report-dir /mnt/reports \
+                --facts-dir "$FACTS_PATH" \
+                --scorecard-config "/opt/config/${SCORECARD_CONFIG}" \
+                --component-name "$COMPONENT_NAME" \
+                --git-url "$GIT_URL" \
+                --commit-sha "$COMMIT_SHA" \
+                --pipeline-run-id "$PIPELINE_RUN_ID" \
+                --pipeline-run-uid "$PIPELINE_RUN_UID" \
+                --started-at "$STARTED_AT"
+          envFrom:
+            - configMapRef:
+                name: ${JOB_NAME}-inputs
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: ${JOB_NAME}-db
+                  key: database-url
+            - name: DB_TLS_ROUTE_HOST
+              valueFrom:
+                secretKeyRef:
+                  name: ${JOB_NAME}-db
+                  key: database-tls-route-host
+          volumeMounts:
+            - name: reports
+              mountPath: /mnt/reports
+              readOnly: true
+            - name: facts
+              mountPath: /mnt/facts
+              readOnly: true
+            - name: db-ca
+              mountPath: /var/trusted-ca
+              readOnly: true
+      volumes:
+        - name: reports
+          configMap:
+            name: ${JOB_NAME}-reports
+        - name: facts
+          configMap:
+            name: ${JOB_NAME}-facts
+            optional: true
+        - name: db-ca
+          secret:
+            secretName: ${JOB_NAME}-ca
+            optional: true
