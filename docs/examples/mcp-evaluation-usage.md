@@ -85,7 +85,7 @@ your chart must add the `@` when it builds the image name, for example
 
 | Secret | Key(s) | Provided by | Purpose |
 |--------|--------|-------------|---------|
-| `mcp-eval-target-kubeconfig` | `kubeconfig` | [Test cluster maintainers](#support) | Credentials to access the test cluster. Specific to your MCP server |
+| `mcp-eval-<mcp-server-name>-kubeconfig` | `kubeconfig` | [Test cluster maintainers](#support) | Credentials to access the test cluster. Specific to your MCP server: it can only create and manage namespaces for that server, so each server needs its own |
 | `image-pull-secret` | `.dockerconfigjson` | You | Registry credentials to pull your MCP server image on the test cluster |
 | `git-secret` | `password` (Git API token) | You | Git API token with read-only access to your repository's PRs/MRs, to read their labels |
 
@@ -100,7 +100,7 @@ Create the Secrets in your tenant namespace. The kubeconfig file comes from the
 [maintainers](#support):
 
 ```bash
-oc create secret generic mcp-eval-target-kubeconfig \
+oc create secret generic mcp-eval-<mcp-server-name>-kubeconfig \
   --namespace=<your-tenant-namespace> \
   --from-file=kubeconfig=<path-to-kubeconfig>
 
@@ -222,7 +222,7 @@ Bind under `spec.workspaces`:
           storage: 1Gi
 - name: target-kubeconfig
   secret:
-    secretName: mcp-eval-target-kubeconfig
+    secretName: mcp-eval-<mcp-server-name>-kubeconfig
 ```
 
 ### Shared tasks

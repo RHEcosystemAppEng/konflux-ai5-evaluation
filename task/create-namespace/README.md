@@ -13,7 +13,7 @@ pipeline's `finally` block.
 
 The MCP server must be onboarded to the target cluster by its maintainers, who
 provide a kubeconfig for it. Store the kubeconfig as the Secret
-`mcp-eval-target-kubeconfig` (key `kubeconfig`) in your Konflux tenant namespace
+`mcp-eval-<mcp-server-name>-kubeconfig` (key `kubeconfig`) in your Konflux tenant namespace
 and mount it as the `target-kubeconfig` workspace.
 
 ## Parameters
