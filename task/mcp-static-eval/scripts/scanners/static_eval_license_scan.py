@@ -19,15 +19,21 @@ import logging
 import sys
 from pathlib import Path
 
-from abevalflow.mcp.gates.static_eval_license_gate import DEFAULT_ALLOWED_LICENSES
-from abevalflow.mcp.helpers import make_finding
-from .helpers import run_tool, write_scan
+from .helpers import make_finding, run_tool, write_scan
 
 logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
 
 SCAN_FILENAME = "license-scan.json"
 SCANNER = "licensee"
+
+# Approved SPDX identifiers for the top-level declared license, compared case-insensitively.
+DEFAULT_ALLOWED_LICENSES: tuple[str, ...] = (
+    "apache-2.0",
+    "mit",
+    "bsd-2-clause",
+    "bsd-3-clause",
+)
 
 
 def evaluate_licenses(
