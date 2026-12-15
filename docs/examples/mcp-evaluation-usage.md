@@ -14,6 +14,11 @@ It covers the two Pipelines-as-Code pipelines every Konflux component has:
 
 See [What is evaluated](#what-is-evaluated) for what each evaluation checks.
 
+> **WARNING:** the behavioral evaluation runs the MCP server's tools against its
+> backend and can be destructive. Read the
+> [warning on the `mcpchecker` label](#4-repository-label-only-if-you-want-behavioral-evaluation)
+> before adding the label to a pull request.
+
 ## Contents
 
 1. [What is evaluated](#what-is-evaluated)
@@ -123,6 +128,16 @@ separated, in the `credentials-secrets` param of `deploy-mcp`.
 Create a label named `mcpchecker` in your Git repository. Add it to a pull
 request to turn on behavioral evaluation for that PR and for the push after it
 merges.
+
+> **WARNING: the behavioral evaluation can be destructive.** Adding the
+> `mcpchecker` label triggers `mcp-behavioral-eval`, which exercises all of the
+> MCP server's tools using prompts written by an agent. Some tools can change
+> the systems they act on, in unexpected and possibly destructive ways.
+>
+> Add the label only when you are sure of the
+> impact this evaluation will have. Before you add it, make sure the MCP server
+> is configured to reach a test or dummy backend endpoint, never a production
+> one.
 
 ## Evaluation tasks and flow
 
