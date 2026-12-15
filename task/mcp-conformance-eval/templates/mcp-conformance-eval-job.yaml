@@ -7,6 +7,9 @@ spec:
   backoffLimit: 0
   activeDeadlineSeconds: ${JOB_TIMEOUT}
   template:
+    metadata:
+      labels:
+        abevalflow/role: conformance
     spec:
       restartPolicy: Never
       containers:
