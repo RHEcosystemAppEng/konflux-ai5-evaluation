@@ -15,7 +15,7 @@ fact files with `factRef` and check data. This task does not contact Compass.
 | mcp-eval-image | MCP evaluation image containing the fact generator and schemas | `quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1` | false |
 | summary-dir | Workspace-relative directory containing phase summary JSON files | `reports` | false |
 | facts-dir | Workspace-relative output directory for generated fact JSON files | `facts` | false |
-| component-name | Component name for the Compass entity ref (e.g. my-mcp-server) | | true |
+| component-name | MCP server name, used for the Compass entity ref (e.g. my-mcp-server) | | true |
 | scorecard-config | Path to the scorecard YAML config file, relative to the task module | `config/scorecard.yaml` | false |
 
 ## Results
