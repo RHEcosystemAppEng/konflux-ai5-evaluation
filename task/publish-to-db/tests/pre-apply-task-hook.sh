@@ -69,7 +69,7 @@ yq -i '
 
 yq -i '
   .spec.volumes += [{"name": "test-assets", "configMap": {"name": "publish-to-db-test-assets"}}] |
-  .spec.steps[0].volumeMounts += [
+  (.spec.steps[] | select(.name == "prepare-job")).volumeMounts += [
     {"name": "test-assets", "mountPath": "/opt/publish_to_db/scripts/get_pipeline_run_metadata.py",
      "subPath": "get_pipeline_run_metadata.py", "readOnly": true},
     {"name": "test-assets", "mountPath": "/opt/publish_to_db/templates/publish-to-db-job.yaml",

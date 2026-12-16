@@ -20,7 +20,7 @@ def validate_compass_fact_file(path: Path, data: dict | None = None) -> dict:
     """
     if data is None:
         data = json.loads(path.read_text())
-    schema_path = Path(os.environ.get("FACT_SCHEMA_PATH", "/opt/schemas/compass_fact_schema.json"))
+    schema_path = Path(os.environ["FACT_SCHEMA_PATH"])
     schema = json.loads(schema_path.read_text())
     jsonschema.validate(data, schema)
     return data

@@ -2,6 +2,7 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: ${JOB_NAME}
+  namespace: ${NAMESPACE}
 spec:
   backoffLimit: 0
   activeDeadlineSeconds: ${JOB_TIMEOUT}
@@ -21,8 +22,8 @@ spec:
             - |
               set -euo pipefail
 
-              if [ -n "$DB_TLS_ROUTE_HOST" ]; then
-                python3 "/opt/${TASK_MODULE}/scripts/db_tls_tunnel.py" "$DB_TLS_ROUTE_HOST" &
+              if [ -n "${DB_TLS_ROUTE_HOST:-}" ]; then
+                python3 -m "${TASK_MODULE}.scripts.db_tls_tunnel" "$DB_TLS_ROUTE_HOST" &
                 tunnel_pid=$!
                 trap 'kill "$tunnel_pid" 2>/dev/null || true' EXIT
                 for attempt in $(seq 1 20); do
@@ -36,7 +37,7 @@ spec:
                 done
               fi
 
-              python3 "/opt/${TASK_MODULE}/scripts/store_mcp_results.py" \
+              python3 -m "${TASK_MODULE}.scripts.store_mcp_results" \
                 --report-dir /mnt/reports \
                 --facts-dir "$FACTS_PATH" \
                 --scorecard-config "/opt/config/${SCORECARD_CONFIG}" \
@@ -46,20 +47,38 @@ spec:
                 --pipeline-run-id "$PIPELINE_RUN_ID" \
                 --pipeline-run-uid "$PIPELINE_RUN_UID" \
                 --started-at "$STARTED_AT"
-          envFrom:
-            - configMapRef:
-                name: ${JOB_NAME}-inputs
           env:
+            - name: TASK_MODULE
+              value: ${JOB_ENV_TASK_MODULE}
+            - name: STARTED_AT
+              value: ${JOB_ENV_STARTED_AT}
+            - name: PIPELINE_RUN_UID
+              value: ${JOB_ENV_PIPELINE_RUN_UID}
+            - name: FACTS_PATH
+              value: ${JOB_ENV_FACTS_PATH}
+            - name: SCORECARD_CONFIG
+              value: ${JOB_ENV_SCORECARD_CONFIG}
+            - name: REPORT_SCHEMA_PATH
+              value: ${JOB_ENV_REPORT_SCHEMA_PATH}
+            - name: COMPONENT_NAME
+              value: ${JOB_ENV_COMPONENT_NAME}
+            - name: GIT_URL
+              value: ${JOB_ENV_GIT_URL}
+            - name: COMMIT_SHA
+              value: ${JOB_ENV_COMMIT_SHA}
+            - name: PIPELINE_RUN_ID
+              value: ${JOB_ENV_PIPELINE_RUN_ID}
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: ${JOB_NAME}-db
+                  name: ${JOB_ENV_DATABASE_SECRET}
                   key: database-url
             - name: DB_TLS_ROUTE_HOST
               valueFrom:
                 secretKeyRef:
-                  name: ${JOB_NAME}-db
+                  name: ${JOB_ENV_DATABASE_SECRET}
                   key: database-tls-route-host
+                  optional: true
           volumeMounts:
             - name: reports
               mountPath: /mnt/reports
@@ -80,5 +99,5 @@ spec:
             optional: true
         - name: db-ca
           secret:
-            secretName: ${JOB_NAME}-ca
+            secretName: ${JOB_ENV_CA_SECRET}
             optional: true

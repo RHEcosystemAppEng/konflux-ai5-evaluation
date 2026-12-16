@@ -39,19 +39,17 @@ class StoreMcpResultsTests(unittest.TestCase):
         }))
         engine = self.enterContext(patch.object(writer, "create_engine"))
         self.db = engine.return_value.begin.return_value.__enter__.return_value
-        self.db.execute.return_value.scalar_one.return_value = uuid4()
-        self.db.execute.return_value.scalar_one_or_none.return_value = uuid4()
 
     def summary(self, phase, passed, *checks):
         (self.reports / f"{phase}.report").write_text(json.dumps({
             "phase": phase, "passed": passed, "checks": checks,
         }))
 
-    def inserted(self, table):
-        return [
-            row for (sql, row), _ in self.db.execute.call_args_list
-            if f"INSERT INTO public.{table}" in str(sql)
-        ]
+    def inserted(self):
+        self.db.execute.assert_called_once()
+        sql, rows = self.db.execute.call_args.args
+        self.assertIn("INSERT INTO public.mcp_check_results", str(sql))
+        return rows
 
     def test_missing_summaries(self):
         with self.assertRaisesRegex(FileNotFoundError, "No MCP phase summaries"):
@@ -74,41 +72,35 @@ class StoreMcpResultsTests(unittest.TestCase):
             writer.main()
         self.db.execute.assert_not_called()
 
-    def test_overall_status_and_unevaluated_fields(self):
+    def test_check_rows_include_run_metadata_and_phase(self):
         self.summary("transport-audit", True, {"check": "transport", "passed": True})
-        writer.main()
-        self.assertEqual(self.pipeline_run_uid, self.inserted("mcp_evaluations")[0]["id"])
-        self.assertEqual("pass", self.inserted("mcp_evaluations")[0]["status"])
-        self.assertEqual("transport-audit", self.inserted("mcp_phase_results")[0]["phase"])
-        self.assertIsNone(self.inserted("mcp_check_results")[0]["source"])
-
-        self.db.reset_mock()
         self.summary(
             "conformance-eval", False,
             {"check": "http-support", "status": "pass", "passed": True, "source": "compass"},
             {"check": "tool-annotations", "status": "not_evaluated", "passed": False, "score": 0},
         )
+        self.summary("static-eval", False, {"check": "mcp-secrets", "passed": False, "findings": 3})
         writer.main()
-        self.assertEqual("pass", self.inserted("mcp_evaluations")[0]["status"])
-        checks = {row["check_id"]: row for row in self.inserted("mcp_check_results")}
+        checks = {row["check_id"]: row for row in self.inserted()}
+        transport = checks["transport"]
+        self.assertEqual(self.pipeline_run_uid, transport["run_uid"])
+        self.assertEqual("test-run", transport["run_id"])
+        self.assertEqual("test-mcp", transport["component_name"])
+        self.assertEqual("transport-audit", transport["phase"])
+        self.assertEqual("pass", transport["status"])
+        self.assertIsNone(transport["source"])
+        self.assertEqual("fail", checks["mcp-secrets"]["status"])
+        self.assertNotIn("findings_count", checks["mcp-secrets"])
         self.assertEqual("compass", checks["http-support"]["source"])
         row = checks["tool-annotations"]
         self.assertEqual("not_evaluated", row["status"])
-        self.assertIsNone(row["passed"])
         self.assertIsNone(row["score"])
         self.assertIsNone(row["source"])
 
-        self.db.reset_mock()
-        self.summary("static-eval", False, {"check": "mcp-secrets", "passed": False})
+    def test_empty_phase_has_no_check_rows(self):
+        self.summary("transport-audit", True)
         writer.main()
-        self.assertEqual("fail", self.inserted("mcp_evaluations")[0]["status"])
-
-    def test_duplicate_run_skips_phase_and_check_inserts(self):
-        self.summary("static-eval", True, {"check": "mcp-secrets", "passed": True})
-        self.db.execute.return_value.scalar_one_or_none.return_value = None
-        writer.main()
-        self.assertEqual([], self.inserted("mcp_phase_results"))
-        self.assertEqual([], self.inserted("mcp_check_results"))
+        self.db.execute.assert_not_called()
 
     def test_compass_fact_mapping(self):
         entity = "mcpserver:ai5-marketplace/test-mcp"
@@ -132,18 +124,17 @@ class StoreMcpResultsTests(unittest.TestCase):
         )
 
         writer.main()
-        self.assertEqual(entity, self.inserted("mcp_evaluations")[0]["entity_ref"])
-        self.assertEqual(ref, self.inserted("mcp_check_results")[0]["fact_ref"])
-        self.assertEqual(entity, self.inserted("mcp_check_results")[0]["entity_ref"])
-        self.assertIsNone(self.inserted("mcp_check_results")[1]["entity_ref"])
+        first, second = self.inserted()
+        self.assertEqual(ref, first["fact_ref"])
+        self.assertEqual(entity, first["entity_ref"])
+        self.assertIsNone(second["entity_ref"])
 
         self.db.reset_mock()
         (self.facts / "other.json").write_text(json.dumps({
             "facts": [{"entityRef": other_entity, "factRef": other_ref}],
         }))
         writer.main()
-        self.assertIsNone(self.inserted("mcp_evaluations")[0]["entity_ref"])
-        checks = {row["check_id"]: row for row in self.inserted("mcp_check_results")}
+        checks = {row["check_id"]: row for row in self.inserted()}
         self.assertEqual(ref, checks["http-support"]["fact_ref"])
         self.assertEqual(entity, checks["http-support"]["entity_ref"])
         self.assertEqual(other_ref, checks["protocol-compliance"]["fact_ref"])

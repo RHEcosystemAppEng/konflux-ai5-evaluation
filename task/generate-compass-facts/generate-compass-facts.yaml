@@ -71,11 +71,6 @@ spec:
 
         SUMMARY_DIR="$(workspaces.reports.path)/$SUMMARY_DIR"
         FACTS_DIR="$(workspaces.reports.path)/$FACTS_DIR"
-        SCORECARD_CONFIG="${SCORECARD_CONFIG#config/}"
-        if [[ ! "$SCORECARD_CONFIG" =~ ^[[:alnum:]_][[:alnum:]_.-]*$ || ! "$REPORT_SCHEMA" =~ ^[[:alnum:]_][[:alnum:]_.-]*$ ]]; then
-          echo "scorecard-config and report-schema must be filenames" >&2
-          exit 1
-        fi
         export REPORT_SCHEMA_PATH="/opt/schemas/$REPORT_SCHEMA"
 
         echo "=== Generating fact payloads ==="

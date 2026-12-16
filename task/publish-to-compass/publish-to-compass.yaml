@@ -168,11 +168,6 @@ spec:
           exit 0
         fi
 
-        if [[ ! "$FACT_SCHEMA" =~ ^[[:alnum:]_][[:alnum:]_.-]*$ ]]; then
-          echo "fact-schema must be a filename" >&2
-          exit 1
-        fi
-
         # Generate Job manifest from template
         # shellcheck disable=SC2016  # envsubst needs literal ${var} in single quotes
         envsubst \

@@ -7,7 +7,7 @@ Only individual check facts are generated (no phase or evaluation summaries).
 No Compass interaction — this is a pure transformation step.
 
 Usage:
-    python -m scripts.run_generate_compass_facts \
+    REPORT_SCHEMA_PATH=schemas/mcp_eval_report_schema.json python -m scripts.run_generate_compass_facts \
         --summary-dir reports \
         --output-dir facts \
         --component-name my-mcp-server \
