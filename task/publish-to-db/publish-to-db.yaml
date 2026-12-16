@@ -7,7 +7,7 @@ metadata:
     app.kubernetes.io/name: abevalflow
     app.kubernetes.io/component: konflux
 spec:
-  description: Store MCP phase summaries in PostgreSQL from a Job on the target cluster.
+  description: Store MCP check results in PostgreSQL from a Job on the target cluster.
   params:
     - name: mcp-eval-image
       type: string

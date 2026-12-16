@@ -1,9 +1,9 @@
 # publish-to-db task
 
-Stores MCP evaluation phase summaries and their checks in PostgreSQL. The task
-reads the summary files from a shared workspace. The evaluation's primary key
-is the PipelineRun UID, so retrying the same run does not duplicate rows.
-The PipelineRun name is stored in `run_id` for lookup.
+Stores MCP check results from shared workspace reports in PostgreSQL. Each row
+includes the run metadata and is keyed by `(run_uid, phase, check_id)`. Retries
+keep existing rows and insert any new check keys. The PipelineRun name is
+stored in `run_id` for lookup.
 
 Have the destination database owner apply
 [sql/001_create_mcp_tables.sql](sql/001_create_mcp_tables.sql) once through
@@ -11,24 +11,27 @@ that database's migration process before enabling the Task. For production,
 the destination is the existing `abevalflow` database.
 
 The role in `database-url` needs `CONNECT` on the database, `USAGE` on
-`public`, `INSERT` on all four MCP tables, and `SELECT` on
-`mcp_components` and `mcp_evaluations`.
+`public`, `INSERT` on `mcp_check_results`, and `SELECT` on its three key columns
+for the conflict check.
 
 ## Stored data
 
-Every run adds new rows; earlier runs are kept as history. The
-`latest_mcp_evaluations` view returns the most recently started evaluation for
-each component, whatever its status, ordered by `started_at`, `run_id`, and `id`.
-`started_at` is the PipelineRun's `status.startTime`; `stored_at` is the database
-insertion time.
+`mcp_evaluations` returns one row per run with stored checks. Its evaluation
+status is `fail` if any check fails and `pass` otherwise.
+`mcp_evaluation_history` adds an `is_latest` flag per component name and Git URL,
+ordered by `started_at`, `run_id`, and UID. `latest_mcp_evaluations` returns the
+rows marked latest.
+`started_at` is the PipelineRun's `status.startTime`.
 
-The `mcp_evaluation_history` view returns all evaluations with a calculated
-`is_latest` flag per component, using the same ordering as the latest view.
+`mcp_phase_rollups` counts checks by status per run and phase. Its `passed` flag
+is true when every evaluated check passed, false when any failed, and NULL when
+all checks were unevaluated. This flag is calculated from checks. Phase report
+JSON and the producer's phase verdict are discarded after processing. A phase
+or run with no stored checks has no row in these views.
 
 To correlate results with Compass, the task stores the identifiers taken from
 the generated fact files:
 
-- `mcp_evaluations.entity_ref`: the shared `entityRef` when all facts in the run use one entity.
 - `mcp_check_results.fact_ref`: the `factRef` generated for that check.
 - `mcp_check_results.entity_ref`: the `entityRef` from the same fact.
 
@@ -69,8 +72,7 @@ or if the database write fails.
 
 Each file in `summary-dir` must satisfy the MCP phase summary JSON schema.
 The task reads the phase name from the report and rejects duplicate phases.
-An evaluation is `fail` if any check fails and `pass` otherwise. The source of
-each check comes from the report and is NULL when absent.
+The source of each check comes from the report and is NULL when absent.
 
 Each `factRef` must match a stored check through the scorecard.
 

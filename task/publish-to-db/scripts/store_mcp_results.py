@@ -1,11 +1,11 @@
-"""Store MCP evaluation phase summaries in Postgres."""
+"""Store MCP check results from phase summaries in Postgres."""
 
 import argparse
 import json
 import os
 from datetime import datetime
 from pathlib import Path
-from uuid import UUID, uuid4
+from uuid import UUID
 
 import yaml
 from jsonschema import Draft202012Validator, ValidationError
@@ -44,11 +44,11 @@ def check_status(entry: dict) -> str:
 
 def load_compass_identifiers(
     facts_dir: Path, scorecard_path: Path
-) -> tuple[str | None, dict[tuple[str, str], tuple[str, str]]]:
-    """Return the shared entity and each check's fact and entity references."""
+) -> dict[tuple[str, str], tuple[str, str]]:
+    """Return each check's fact and entity references."""
     if not facts_dir.is_dir():
         print(f"No facts directory at {facts_dir}; storing without Compass identifiers")
-        return None, {}
+        return {}
 
     entity_by_fact_ref: dict[str, str] = {}
     for path in sorted(facts_dir.glob("*.json")):
@@ -70,9 +70,7 @@ def load_compass_identifiers(
     if unknown:
         raise ValueError(f"Fact refs missing from {scorecard_path}: {sorted(unknown)}")
 
-    entity_refs = set(entity_by_fact_ref.values())
-    entity_ref = next(iter(entity_refs)) if len(entity_refs) == 1 else None
-    return entity_ref, {
+    return {
         checks_by_fact_ref[ref]: (ref, entity)
         for ref, entity in entity_by_fact_ref.items()
     }
@@ -92,13 +90,7 @@ def main() -> None:
     args = parser.parse_args()
 
     summaries = load_summaries(args.report_dir)
-    overall_status = "fail" if any(
-        check_status(entry) == "fail"
-        for summary in summaries
-        for entry in summary["checks"]
-    ) else "pass"
-
-    entity_ref, compass_refs = load_compass_identifiers(args.facts_dir, args.scorecard_config)
+    compass_refs = load_compass_identifiers(args.facts_dir, args.scorecard_config)
     stored_checks = {
         (summary["phase"], entry["check"]) for summary in summaries for entry in summary["checks"]
     }
@@ -110,93 +102,49 @@ def main() -> None:
     if not database_url:
         parser.error("DATABASE_URL is required")
 
+    rows = []
+    for summary in summaries:
+        phase = summary["phase"]
+        for entry in summary["checks"]:
+            check_id = entry["check"]
+            status = check_status(entry)
+            fact_ref, entity_ref = compass_refs.get((phase, check_id), (None, None))
+            rows.append({
+                "run_uid": args.pipeline_run_uid,
+                "run_id": args.pipeline_run_id,
+                "component_name": args.component_name,
+                "git_url": args.git_url,
+                "commit_sha": args.commit_sha,
+                "started_at": args.started_at,
+                "phase": phase,
+                "check_id": check_id,
+                "status": status,
+                "score": None if status == "not_evaluated" else entry.get("score"),
+                "source": entry.get("source"),
+                "message": entry.get("message") or "",
+                "fact_ref": fact_ref,
+                "entity_ref": entity_ref,
+            })
+
+    if not rows:
+        print(f"No checks to store for PipelineRun {args.pipeline_run_id}")
+        return
+
     with create_engine(database_url).begin() as db:
         db.execute(
             text("""
-                INSERT INTO public.mcp_components (id, name, git_url)
-                VALUES (:id, :name, :git_url)
-                ON CONFLICT (name, git_url) DO NOTHING
+                INSERT INTO public.mcp_check_results
+                    (run_uid, run_id, component_name, git_url, commit_sha, started_at,
+                     phase, check_id, status, score, source, message, fact_ref, entity_ref)
+                VALUES
+                    (:run_uid, :run_id, :component_name, :git_url, :commit_sha, :started_at,
+                     :phase, :check_id, :status, :score, :source, :message, :fact_ref, :entity_ref)
+                ON CONFLICT (run_uid, phase, check_id) DO NOTHING
             """),
-            {"id": uuid4(), "name": args.component_name, "git_url": args.git_url},
+            rows,
         )
-        component_id = db.execute(
-            text("""
-                SELECT id FROM public.mcp_components
-                WHERE name = :name AND git_url = :git_url
-            """),
-            {"name": args.component_name, "git_url": args.git_url},
-        ).scalar_one()
 
-        evaluation_id = db.execute(
-            text("""
-                INSERT INTO public.mcp_evaluations
-                    (id, component_id, run_id, commit_sha, status, entity_ref, started_at)
-                VALUES (:id, :component_id, :run_id, :commit_sha, :status, :entity_ref, :started_at)
-                ON CONFLICT (id) DO NOTHING
-                RETURNING id
-            """),
-            {
-                "id": args.pipeline_run_uid,
-                "component_id": component_id,
-                "run_id": args.pipeline_run_id,
-                "commit_sha": args.commit_sha,
-                "status": overall_status,
-                "entity_ref": entity_ref,
-                "started_at": args.started_at,
-            },
-        ).scalar_one_or_none()
-        if evaluation_id is None:
-            print(f"PipelineRun {args.pipeline_run_id} is already stored")
-            return
-
-        for summary in summaries:
-            phase_id = uuid4()
-            db.execute(
-                text("""
-                    INSERT INTO public.mcp_phase_results
-                        (id, evaluation_id, phase, passed, summary_json)
-                    VALUES
-                        (:id, :evaluation_id, :phase, :passed,
-                         CAST(:summary_json AS jsonb))
-                """),
-                {
-                    "id": phase_id,
-                    "evaluation_id": evaluation_id,
-                    "phase": summary["phase"],
-                    "passed": summary["passed"],
-                    "summary_json": json.dumps(summary),
-                },
-            )
-
-            for entry in summary["checks"]:
-                status = check_status(entry)
-                fact_ref, check_entity_ref = compass_refs.get((summary["phase"], entry["check"]), (None, None))
-
-                db.execute(
-                    text("""
-                        INSERT INTO public.mcp_check_results
-                            (id, phase_result_id, check_id, status, passed,
-                             score, source, message, findings_count, fact_ref, entity_ref)
-                        VALUES
-                            (:id, :phase_result_id, :check_id, :status, :passed,
-                             :score, :source, :message, :findings_count, :fact_ref, :entity_ref)
-                    """),
-                    {
-                        "id": uuid4(),
-                        "phase_result_id": phase_id,
-                        "check_id": entry["check"],
-                        "status": status,
-                        "passed": None if status == "not_evaluated" else status == "pass",
-                        "score": None if status == "not_evaluated" else entry.get("score"),
-                        "source": entry.get("source"),
-                        "message": entry.get("message") or "",
-                        "findings_count": entry.get("findings"),
-                        "fact_ref": fact_ref,
-                        "entity_ref": check_entity_ref,
-                    },
-                )
-
-    print(f"Stored PipelineRun {args.pipeline_run_id}")
+    print(f"Published check results for PipelineRun {args.pipeline_run_id}")
 
 
 if __name__ == "__main__":
