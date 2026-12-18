@@ -74,7 +74,7 @@ spec:
               from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
               from threading import Thread
               from time import sleep
-              for port in (8080, 8081, 8082, 8083, 8084, 8085):
+              for port in (8080, 8081, 8082, 8083, 8084, 8085, 8086):
                   server = ThreadingHTTPServer(("0.0.0.0", port), SimpleHTTPRequestHandler)
                   Thread(target=server.serve_forever, daemon=True).start()
               sleep(900)
@@ -91,6 +91,8 @@ spec:
                 --from-literal=egress-endpoints="$BACKEND_IP:8085"
               kubectl create secret generic "$FIXTURE-compass" -n "$TEST_NAMESPACE" \
                 --from-literal=egress-endpoints="$BACKEND_IP:8082"
+              kubectl create secret generic "$FIXTURE-db" -n "$TEST_NAMESPACE" \
+                --from-literal=egress-endpoints="$BACKEND_IP:8086"
               if kubectl get service dns-default -n openshift-dns >/dev/null 2>&1; then
                 DNS_NAMESPACE=openshift-dns
                 DNS_SERVICE=dns-default
@@ -129,6 +131,8 @@ spec:
           value: network-fixture-$(context.pipelineRun.uid)-judge
         - name: compass-secret
           value: network-fixture-$(context.pipelineRun.uid)-compass
+        - name: database-secret
+          value: network-fixture-$(context.pipelineRun.uid)-db
         - name: secrets-namespace
           value: $(context.pipelineRun.namespace)
         - name: dns-namespace
@@ -219,7 +223,7 @@ spec:
                   Thread(target=server.serve_forever, daemon=True).start()
               sleep(900)
               '
-              for ROLE in behavioral conformance publisher outsider unlabeled; do
+              for ROLE in behavioral conformance publisher db-writer outsider unlabeled; do
                 LABELS=()
                 if [ "$ROLE" != unlabeled ]; then
                   LABELS=(--labels="abevalflow/role=$ROLE")
@@ -236,7 +240,7 @@ spec:
               # undeclared port. Blocked requests cannot pass due to a dead server.
               kubectl exec -i -n "$TEST_NAMESPACE" "$FIXTURE" -- python3 - "$BACKEND_IP" <<'PY'
               import socket, sys, time
-              for port in (8080, 8081, 8082, 8083, 8084, 8085):
+              for port in (8080, 8081, 8082, 8083, 8084, 8085, 8086):
                   for attempt in range(20):
                       try:
                           with socket.create_connection((sys.argv[1], port), timeout=2):
@@ -247,7 +251,7 @@ spec:
                           time.sleep(1)
               PY
 
-              for ROLE in mcp behavioral conformance publisher outsider unlabeled cross-namespace; do
+              for ROLE in mcp behavioral conformance publisher db-writer outsider unlabeled cross-namespace; do
                 POD="$ROLE"
                 SOURCE_NAMESPACE="$NAMESPACE_NAME"
                 if [ "$ROLE" = cross-namespace ]; then
@@ -276,13 +280,16 @@ spec:
 
               checks = {
                   "mcp": [(backend, 8080, True), (backend, 8081, False),
-                          (backend, 8082, False), (backend, 8083, False), (backend, 8084, False)],
+                          (backend, 8082, False), (backend, 8083, False),
+                          (backend, 8084, False), (backend, 8086, False)],
                   "behavioral": [(mcp, 8080, True), (backend, 8081, True),
                                  (backend, 8085, True), (backend, 8084, False),
                                  (backend, 8080, False), (backend, 8082, False), (mcp, 8081, False)],
                   "conformance": [(mcp, 8080, True), (backend, 8082, True), (backend, 8083, True),
                                   (backend, 8081, False), (backend, 8084, False), (backend, 8085, False)],
-                  "publisher": [(backend, 8082, True), (mcp, 8080, False), (backend, 8081, False)],
+                  "publisher": [(backend, 8082, True), (mcp, 8080, False),
+                                (backend, 8081, False), (backend, 8086, False)],
+                  "db-writer": [(backend, 8086, True), (backend, 8082, False), (backend, 8084, False)],
                   "outsider": [(mcp, 8080, False), (backend, 8080, False)],
                   "unlabeled": [(backend, 8080, False)],
                   "cross-namespace": [(mcp, 8080, False)],
@@ -317,7 +324,8 @@ spec:
               #!/bin/bash
               set -euo pipefail
               kubectl delete -n "$TEST_NAMESPACE" --ignore-not-found --wait=false \
-                "pod/$FIXTURE" "secret/$FIXTURE" "secret/$FIXTURE-llm" "secret/$FIXTURE-judge" "secret/$FIXTURE-compass"
+                "pod/$FIXTURE" "secret/$FIXTURE" "secret/$FIXTURE-llm" "secret/$FIXTURE-judge" \
+                "secret/$FIXTURE-compass" "secret/$FIXTURE-db"
     - name: cleanup-namespace
       params:
         - name: namespace-name

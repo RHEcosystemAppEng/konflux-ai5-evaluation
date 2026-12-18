@@ -14,7 +14,7 @@ spec:
     Denies ingress and egress by default, then allows DNS,
     declared backend destinations, and explicitly scoped evaluation traffic.
     MCP owners provide backend and optional OpenAPI endpoints. Target cluster
-    maintainers provide LLM and Compass endpoints.
+    maintainers provide LLM, Compass, and optional database endpoints.
     The namespace is named mcp-eval-<run-id> and is intended to be
     cleaned up by the teardown-namespace task in the finally block.
   params:
@@ -44,10 +44,14 @@ spec:
       type: string
       default: "mcp-eval-compass"
       description: Target-cluster Compass Secret with an egress-endpoints key; empty skips the lookup.
+    - name: database-secret
+      type: string
+      default: ""
+      description: Target-cluster DB Secret with egress-endpoints. Set when using publish-to-db.
     - name: secrets-namespace
       type: string
       default: "default"
-      description: Namespace of the LLM and Compass Secrets on the target cluster.
+      description: Namespace of the maintainer-owned Secrets on the target cluster.
     - name: service-port
       type: string
       default: "8080"
@@ -112,6 +116,8 @@ spec:
           value: $(params.llm-judge-secret)
         - name: COMPASS_SECRET
           value: $(params.compass-secret)
+        - name: DATABASE_SECRET
+          value: $(params.database-secret)
         - name: SECRETS_NAMESPACE
           value: $(params.secrets-namespace)
         - name: SERVICE_PORT
@@ -152,9 +158,14 @@ spec:
         ENDPOINT_LISTS[LLM]=$(read_target_endpoints "$LLM_AGENT_SECRET")
         ENDPOINT_LISTS[LLM_JUDGE]=$(read_target_endpoints "$LLM_JUDGE_SECRET")
         ENDPOINT_LISTS[COMPASS]=$(read_target_endpoints "$COMPASS_SECRET")
+        ENDPOINT_LISTS[DATABASE]=$(read_target_endpoints "$DATABASE_SECRET")
+        if [[ -n "$DATABASE_SECRET" && -z "${ENDPOINT_LISTS[DATABASE]}" ]]; then
+          echo "ERROR: Secret $SECRETS_NAMESPACE/$DATABASE_SECRET must declare egress-endpoints for publish-to-db" >&2
+          exit 1
+        fi
 
         declare -A EGRESS_RULES
-        for GROUP in BACKEND LLM LLM_JUDGE COMPASS OPENAPI; do
+        for GROUP in BACKEND LLM LLM_JUDGE COMPASS OPENAPI DATABASE; do
           PARAMETER="${GROUP}_ENDPOINTS"
           DESTINATIONS="${ENDPOINT_LISTS[$GROUP]}"
           EGRESS_RULES[$GROUP]=""
@@ -263,12 +274,13 @@ spec:
                   port: $SERVICE_PORT
         EOF
 
-        for GROUP in BACKEND LLM COMPASS OPENAPI; do
+        for GROUP in BACKEND LLM COMPASS OPENAPI DATABASE; do
           case "$GROUP" in
             BACKEND) SELECTOR='operator: In, values: [mcp]' ;;
             LLM) SELECTOR='operator: In, values: [behavioral]' ;;
             COMPASS) SELECTOR='operator: In, values: [conformance, publisher]' ;;
             OPENAPI) SELECTOR='operator: In, values: [conformance]' ;;
+            DATABASE) SELECTOR='operator: In, values: [db-writer]' ;;
           esac
           RULES="egress: []"
           if [ -n "${EGRESS_RULES[$GROUP]}" ]; then

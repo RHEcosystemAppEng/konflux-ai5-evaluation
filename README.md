@@ -56,6 +56,7 @@ from its digest-pinned bundle with `resourceKind: pipelinerun`.
 | [generate-compass-facts](task/generate-compass-facts/README.md) | 0.1.0 | Generates Compass SoundCheck fact payloads from MCP evaluation summaries |
 | [publish-to-compass](task/publish-to-compass/README.md) | 0.1.0 | Publishes generated fact payloads to Compass SoundCheck |
 | [publish-to-oci](task/publish-to-oci/README.md) | 0.1.0 | Attaches MCP evaluation facts and reports to the built image as an OCI referrer, with a best-effort `summary.json` |
+| [publish-to-db](task/publish-to-db/README.md) | 0.1.0 | Stores MCP evaluation results in PostgreSQL |
 | [teardown-namespace](task/teardown-namespace/README.md) | 0.1.0 | Deletes the ephemeral evaluation namespace (`finally` block) |
 
 Tier 1 is always selected. The label is not required for redhat-only. Missing

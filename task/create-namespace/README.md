@@ -32,6 +32,7 @@ labeled `abevalflow/type=mcp-eval`.
 | llm-agent-secret | Maintainer's LLM agent Secret on the target cluster. Empty skips the lookup. | `mcp-eval-llm-agent` | false |
 | llm-judge-secret | Maintainer's LLM judge Secret on the target cluster. Empty skips the lookup. | `mcp-eval-llm-judge` | false |
 | compass-secret | Maintainer's Compass Secret on the target cluster. Empty skips the lookup. | `mcp-eval-compass` | false |
+| database-secret | Maintainer's DB Secret on the target cluster. Set when using `publish-to-db`. | empty | false |
 | secrets-namespace | Namespace containing the maintainer Secrets on the target cluster | `default` | false |
 | service-port | MCP pod port allowed from evaluator Jobs; match deploy-mcp | `8080` | false |
 | dns-namespace | Namespace of the cluster DNS resolver | `openshift-dns` | false |
@@ -68,6 +69,11 @@ Set `llm-agent-secret`, `llm-judge-secret`, `compass-secret`, and
 `secrets-namespace` in the maintained Pipeline to match the Job Tasks when
 overriding their defaults.
 
+When using `publish-to-db`, pass its `database-secret` and `secrets-namespace`
+values to this Task. The target credentials need `get` access to that Secret.
+It must declare `egress-endpoints` for the DB writer. A configured DB Secret
+with no endpoints fails before namespace creation.
+
 Endpoint lists use comma-separated literal IPv4:port pairs (TCP), for example
 `192.0.2.10:443,192.0.2.11:8443`. The owner of each list resolves hostnames
 using the target cluster's DNS before the run. Addresses and ports must match
@@ -80,7 +86,8 @@ DNS is allowed separately over UDP and TCP.
 | MCP/chart pods | Declared sandbox backends only |
 | Conformance Job pods | MCP port, declared Compass and external OpenAPI endpoints |
 | Behavioral Job pods | MCP port and declared LLM endpoints |
-| Publisher Job pods | Declared Compass endpoints only |
+| Compass publisher Job pods | Declared Compass endpoints only |
+| DB writer Job pods | Declared database endpoints only |
 
 Ingress is an explicit pipeline choice beyond the ADR's egress requirement:
 only same-namespace conformance and behavioral pods may initiate connections
@@ -100,7 +107,8 @@ the pod labels selected by these policies.
 
 For local testing, install the updated Task YAML directly. Before bundle-based
 use, the normal release process must publish the revised bundles and refresh
-the digest pins in the usage examples.
+the digest pins in the usage examples. The pinned bundle in the example below
+predates the `database-secret` parameter.
 
 ```yaml
 - name: create-namespace
