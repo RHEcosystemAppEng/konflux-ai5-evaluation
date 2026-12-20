@@ -12,8 +12,14 @@ spec:
         abevalflow/mcp-client: "true"
         abevalflow/openapi-access: "true"
         abevalflow/oauth-access: "true"
+        abevalflow/tool-policy-access: "true"
     spec:
       restartPolicy: Never
+      volumes:
+        - name: tool-check-fixture
+          secret:
+            secretName: "${TOOL_CHECK_SECRET}"
+            optional: true
       containers:
         - name: probe
           image: ${IMAGE}
@@ -26,6 +32,12 @@ spec:
               REPORTS_DIR="/tmp/reports"
               mkdir -p "$REPORTS_DIR"
 
+              TOOL_CHECK_ARGS=()
+              if [[ "${MCP_TOOL_CHECK_STAGED:-false}" == true ]]; then
+                TOOL_CHECK_FIXTURE="/var/run/mcp-tool-check/cases.yaml"
+                TOOL_CHECK_ARGS=(--tool-check-fixture "$TOOL_CHECK_FIXTURE")
+              fi
+
               echo "=== Conformance evaluation live probe against ${SERVER_URL} ==="
               python -m ${TASK_MODULE}.scripts.probes.conformance_eval_probe \
                 --server-url "${SERVER_URL}" \
@@ -34,7 +46,8 @@ spec:
                 --openapi-url "${OPENAPI_URL}" \
                 --oauth-resource-url ${OAUTH_RESOURCE_URL} \
                 --oauth-expected-issuer ${OAUTH_EXPECTED_ISSUER} \
-                --oauth-metadata-origin ${OAUTH_METADATA_ORIGIN}
+                --oauth-metadata-origin ${OAUTH_METADATA_ORIGIN} \
+                "${TOOL_CHECK_ARGS[@]}"
 
               echo "=== Probe reports ==="
               for f in "$REPORTS_DIR"/*.json; do
@@ -48,6 +61,10 @@ spec:
               done
               echo "===REPORTS_END==="
           workingDir: /tmp
+          volumeMounts:
+            - name: tool-check-fixture
+              mountPath: /var/run/mcp-tool-check
+              readOnly: true
           env:
             - name: HOME
               value: /tmp

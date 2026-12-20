@@ -28,7 +28,7 @@ from ..checks.http_checks import (
     check_rate_limiting,
 )
 from ..checks.protocol_checks import check_protocol_compliance, initialized_notification_accepted
-from ..checks.tool_checks import check_schema_conformance, check_tool_annotations
+from ..checks.tool_checks import check_schema_conformance, check_tool_annotation_policy, check_tool_annotations
 from ..mcp_client import MCPClient, MCPConnectionError
 from ..models import STATUS_FAIL, STATUS_NOT_EVALUATED, CheckOutcome, make_finding, write_check_result
 
@@ -51,6 +51,7 @@ def probe_all(
     openapi_url: str | None = None,
     probe_deadline: float | None = None,
     oauth: OAuthProbeConfig | None = None,
+    tool_check_fixture: Path | None = None,
 ) -> list[CheckOutcome]:
     """Run every live conformance evaluation check against ``server_url``.
 
@@ -105,6 +106,11 @@ def probe_all(
             client, tools, openapi_url=openapi_url, incomplete_reason=incomplete_reason
         )
         oauth_outcome = check_oauth_resource_server(oauth, timeout=timeout, probe_deadline=probe_deadline)
+        tool_policy_outcome = check_tool_annotation_policy(
+            tool_check_fixture, server_url=server_url, probe_deadline=probe_deadline
+        )
+
+        # Run the burst last so a shared rate limit cannot affect the other probes.
         rate_outcome = (
             CheckOutcome("rate-limiting", STATUS_NOT_EVALUATED, reason)
             if discovery_status == "unavailable"
@@ -118,6 +124,7 @@ def probe_all(
             rate_outcome,
             openapi_outcome,
             oauth_outcome,
+            tool_policy_outcome,
         ]
 
 
@@ -131,6 +138,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--oauth-resource-url")
     parser.add_argument("--oauth-expected-issuer")
     parser.add_argument("--oauth-metadata-origin")
+    parser.add_argument("--tool-check-fixture", type=Path)
     parser.add_argument(
         "--openapi-url",
         default=None,
@@ -147,6 +155,7 @@ def main(argv: list[str] | None = None) -> int:
         timeout=args.timeout,
         openapi_url=args.openapi_url,
         probe_deadline=probe_deadline,
+        tool_check_fixture=args.tool_check_fixture,
         oauth=OAuthProbeConfig(
             resource_url=args.oauth_resource_url,
             expected_issuer=args.oauth_expected_issuer,

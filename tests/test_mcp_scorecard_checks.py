@@ -1,6 +1,7 @@
-"""Exercise the OAuth probe through mocked HTTP responses and the fact generator."""
+"""Exercise MCP scorecard checks through their probes and fact generation."""
 
 from contextlib import contextmanager
+from datetime import date
 import importlib
 import importlib.util
 import json
@@ -33,6 +34,7 @@ for package in ("mcp_conformance_eval", "generate_compass_facts", "publish_to_co
     load_task_package(package)
 
 http_checks = importlib.import_module("mcp_conformance_eval.scripts.checks.http_checks")
+tool_checks = importlib.import_module("mcp_conformance_eval.scripts.checks.tool_checks")
 conformance_probe = importlib.import_module("mcp_conformance_eval.scripts.probes.conformance_eval_probe")
 collect_reports = importlib.import_module("mcp_conformance_eval.scripts.probes.collect_reports")
 fact_generator = importlib.import_module("generate_compass_facts.scripts.generator")
@@ -133,6 +135,31 @@ class OAuthResourceServerTests(unittest.TestCase):
 
         self.assertEqual(self.run_probe(handler).status, "fail")
 
+    def test_validates_optional_oauth_metadata_fields_when_present(self):
+        cases = (
+            ({"scopes_supported": ["tools:read"], "jwks_uri": "https://mcp.example.test/jwks", "extension": 1}, None),
+            ({"scopes_supported": "tools:read"}, "scopes_supported"),
+            ({"jwks_uri": "http://mcp.example.test/jwks"}, "jwks_uri"),
+            ({"dpop_bound_access_tokens_required": "true"}, "dpop_bound_access_tokens_required"),
+            ({"resource_signing_alg_values_supported": ["none"]}, "resource_signing_alg_values_supported"),
+            ({"resource_name#en": []}, "resource_name#en"),
+        )
+        for optional_fields, invalid_field in cases:
+            with self.subTest(optional_fields=optional_fields):
+
+                def handler(request):
+                    if request.method == "POST":
+                        return httpx.Response(401, headers={"WWW-Authenticate": self.challenge})
+                    return httpx.Response(200, json={
+                        "resource": self.endpoint, "authorization_servers": [self.issuer], **optional_fields,
+                    })
+
+                outcome = self.run_probe(handler)
+                self.assertEqual(outcome.status, "fail" if invalid_field else "pass")
+                if invalid_field:
+                    self.assertIn(invalid_field, outcome.reason)
+                    self.assertEqual(outcome.findings[0]["rule_id"], "oauth-metadata-schema")
+
     def test_metadata_redirect_is_not_followed(self):
         visited = []
 
@@ -200,7 +227,253 @@ class OAuthResourceServerTests(unittest.TestCase):
         self.assertEqual(statuses[http_checks.OAUTH_RESOURCE_SERVER_CHECK], "not_evaluated")
 
 
+class AnnotationPolicyTests(unittest.TestCase):
+    def setUp(self):
+        self.case = tool_checks.ToolAnnotationFixture.model_validate(
+            {
+                "inventory_as": "inventory",
+                "identities": {"inventory": "list", "inspector": "look", "writer": "write"},
+                "tools": {
+                    "inspect": {
+                        "allowed_as": "inspector",
+                        "denied_as": "writer",
+                        "observe_as": "inspector",
+                        "observe": {"name": "inspect"},
+                    },
+                    "add": {
+                        "arguments": {"record": "sample"},
+                        "allowed_as": "writer",
+                        "denied_as": "inspector",
+                        "observe_as": "inspector",
+                        "observe": {"name": "inspect"},
+                    },
+                },
+            }
+        )
+        self.annotations = {
+            "inspect": {"readOnlyHint": True, "destructiveHint": False},
+            "add": {"readOnlyHint": False, "destructiveHint": False},
+        }
+        self.policy = {"inspect": "Bearer look", "add": "Bearer write"}
+        self.state = {"base": {"value": 1}}
+        self.remove_existing = False
+        self.list_pages = 0
+        self.calls = []
+
+    def handler(self, request):
+        rpc = json.loads(request.content)
+        identity = request.headers.get("Authorization")
+        method = rpc["method"]
+        if method == "initialize":
+            result = {"protocolVersion": rpc["params"]["protocolVersion"]}
+        elif method == "notifications/initialized":
+            return httpx.Response(202)
+        elif method == "tools/list":
+            self.assertEqual(identity, "Bearer list")
+            self.list_pages += 1
+            if rpc["params"].get("cursor"):
+                result = {"tools": [{"name": "add", "annotations": self.annotations["add"]}]}
+            else:
+                result = {
+                    "tools": [{"name": "inspect", "annotations": self.annotations["inspect"]}],
+                    "nextCursor": "next",
+                }
+        else:
+            tool = rpc["params"]["name"]
+            self.calls.append((tool, identity))
+            if self.policy[tool] is not None and self.policy[tool] != identity:
+                return httpx.Response(403)
+            if tool == "add":
+                if self.remove_existing:
+                    self.state.pop("base", None)
+                self.state[rpc["params"]["arguments"]["record"]] = {"value": 2}
+            result = {"structuredContent": self.state}
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": rpc["id"], "result": result})
+
+    def run_probe(self):
+        with http_responses(self.handler):
+            return tool_checks._evaluate_tool_annotation_fixture(self.case, server_url="https://mcp.example.test/mcp")
+
+    def test_pass_reads_all_pages_and_uses_distinct_permissions(self):
+        self.assertEqual(self.run_probe().status, "pass")
+        self.assertEqual(self.list_pages, 2)
+        self.assertIn(("inspect", "Bearer write"), self.calls)
+        self.assertIn(("add", "Bearer look"), self.calls)
+        self.assertIn("sample", self.state)
+
+    def test_read_only_tool_that_changes_state_fails(self):
+        self.annotations["add"]["readOnlyHint"] = True
+        outcome = self.run_probe()
+        self.assertEqual(outcome.status, "fail")
+        self.assertIn("readOnlyHint=true", outcome.reason)
+
+    def test_destructive_mutation_fails_a_non_destructive_claim(self):
+        self.remove_existing = True
+        self.assertIn("destructiveHint=false", self.run_probe().reason)
+
+    def test_allowed_restricted_call_fails(self):
+        self.policy["add"] = None
+        self.assertIn("restricted identity successfully called", self.run_probe().reason)
+
+    def test_missing_hints_fail_without_calling_the_tool(self):
+        del self.annotations["add"]["destructiveHint"]
+        self.assertEqual(self.run_probe().status, "fail")
+        self.assertFalse(any(name == "add" for name, _ in self.calls))
+
+    def test_missing_fixture_case_is_not_evaluated(self):
+        del self.case.tools["add"]
+        self.assertEqual(self.run_probe().status, "not_evaluated")
+
+    def test_denial_without_distinct_per_tool_permissions_is_not_evaluated(self):
+        self.case.identities["restricted"] = None
+        self.case.tools["add"].denied_as = "restricted"
+        outcome = self.run_probe()
+        self.assertEqual(outcome.status, "not_evaluated")
+        self.assertIn("different tool", outcome.reason)
+
+    def test_failed_identity_is_initialized_once_across_tool_cases(self):
+        attempts = 0
+
+        def handler(request):
+            nonlocal attempts
+            if request.headers.get("Authorization") == "Bearer look" and json.loads(request.content)["method"] == "initialize":
+                attempts += 1
+                return httpx.Response(401)
+            return self.handler(request)
+
+        with http_responses(handler):
+            outcome = tool_checks._evaluate_tool_annotation_fixture(self.case, server_url="https://mcp.example.test/mcp")
+        self.assertEqual(outcome.status, "not_evaluated")
+        self.assertEqual(attempts, 1)
+
+    def test_missing_fixture_never_calls_the_server(self):
+        with TemporaryDirectory() as directory, patch.object(tool_checks, "MCPClient") as client:
+            result = tool_checks.check_tool_annotation_policy(
+                Path(directory) / "missing.yaml", server_url="http://internal.example.test/mcp", probe_deadline=None
+            )
+            self.assertEqual(result.status, "not_evaluated")
+            client.assert_not_called()
+
+    def test_infinite_fixture_timeouts_are_not_evaluated(self):
+        with TemporaryDirectory() as directory, patch.object(tool_checks, "MCPClient") as client:
+            path = Path(directory) / "cases.yaml"
+            for field in ("request_timeout", "total_timeout"):
+                with self.subTest(field=field):
+                    path.write_text(yaml.safe_dump({
+                        "inventory_as": "test", "identities": {"test": None}, "tools": {}, field: float("inf"),
+                    }))
+                    result = tool_checks.check_tool_annotation_policy(
+                        path, server_url="http://internal.example.test/mcp", probe_deadline=None
+                    )
+                    self.assertEqual(result.status, "not_evaluated")
+                    self.assertIn("could not be read or validated", result.reason)
+            client.assert_not_called()
+
+    def conformance_fixture_inputs(self):
+        inputs = self.case.model_dump(exclude={"identities"})
+        inputs["server_url"] = "https://mcp.example.test/mcp"
+        inputs["identities"] = {name: value.get_secret_value() for name, value in self.case.identities.items()}
+        return inputs
+
+    def run_conformance_entry_point(self, fixture_inputs):
+        listed_tools = False
+        rate_limited = False
+
+        def handler(request):
+            nonlocal listed_tools, rate_limited
+            if rate_limited:
+                return httpx.Response(429)
+            if request.url.host != "internal.example.test":
+                return self.handler(request)
+            if request.method == "GET":
+                return httpx.Response(404)
+
+            rpc = json.loads(request.content)
+            reply = {"jsonrpc": "2.0", "id": rpc.get("id")}
+            if rpc["method"] == "initialize":
+                reply["result"] = {"protocolVersion": rpc["params"]["protocolVersion"], "capabilities": {}, "serverInfo": {}}
+            elif rpc["method"] == "notifications/initialized":
+                return httpx.Response(202)
+            elif rpc["method"] == "tools/list" and rpc["jsonrpc"] == "2.0":
+                if listed_tools:
+                    rate_limited = True
+                    return httpx.Response(429)
+                listed_tools = True
+                reply["result"] = {"tools": []}
+            else:
+                reply["error"] = {"code": -32601}
+            return httpx.Response(200, json=reply)
+
+        with TemporaryDirectory() as directory, http_responses(handler):
+            path = Path(directory) / "cases.yaml"
+            path.write_text(yaml.safe_dump(fixture_inputs))
+            argv = ["probe", "--server-url", "http://internal.example.test/mcp", "--reports-dir", directory,
+                    "--tool-check-fixture", str(path)]
+            with patch.object(sys, "argv", argv):
+                self.assertEqual(conformance_probe.main(), 0)
+            return {
+                path.name.removesuffix("-check.json"): json.loads(path.read_text())
+                for path in Path(directory).glob("*-check.json")
+            }
+
+    def test_conformance_entry_point_loads_the_fixture_and_writes_a_safe_report(self):
+        reports = self.run_conformance_entry_point(self.conformance_fixture_inputs())
+        report = reports[tool_checks.TOOL_ANNOTATION_POLICY_CHECK]
+        self.assertEqual(report["check"], tool_checks.TOOL_ANNOTATION_POLICY_CHECK)
+        self.assertEqual(report["status"], "pass")
+        self.assertNotIn("Bearer", json.dumps(report))
+        self.assertEqual(reports["rate-limiting"]["status"], "pass")
+
+    def test_conformance_entry_point_keeps_reports_when_fixture_arguments_are_invalid(self):
+        for location in ("tool", "observer"):
+            for value in (date(2026, 12, 23), float("inf")):
+                with self.subTest(location=location, value=value):
+                    inputs = self.conformance_fixture_inputs()
+                    case = inputs["tools"]["add"]
+                    call = case["observe"] if location == "observer" else case
+                    call["arguments"] = {"nested": {"value": value}}
+
+                    reports = self.run_conformance_entry_point(inputs)
+                    self.assertEqual(set(reports), set(conformance_probe.CONFORMANCE_EVAL_CHECKS))
+                    report = reports[tool_checks.TOOL_ANNOTATION_POLICY_CHECK]
+                    self.assertEqual(report["status"], "not_evaluated")
+                    self.assertIn("could not be read or validated", report["reason"])
+                    self.assertEqual(reports["rate-limiting"]["status"], "pass")
+        self.assertEqual(self.list_pages, 0)
+        self.assertEqual(self.calls, [])
+
+
 class ScorecardFactTests(unittest.TestCase):
+    def test_tool_check_facts_cover_all_outcomes(self):
+        phase_map = scorecard.load_scorecard(ROOT / "task/generate-compass-facts/config/scorecard.yaml")["phases"]
+        fact_ref = "abevalflow:default/mcp_tool_annotations_accurate_and_gateable"
+        entity_ref = "mcpserver:ai5-marketplace/mcp-test-server"
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            summary_file = root / "conformance-eval-summary.json"
+            for status in ("pass", "fail", "not_evaluated"):
+                with self.subTest(status=status):
+                    summary_file.write_text(json.dumps({
+                        "phase": "conformance-eval",
+                        "passed": status == "pass",
+                        "checks": [
+                            {"check": tool_checks.TOOL_ANNOTATION_POLICY_CHECK, "status": status, "passed": status == "pass"}
+                        ],
+                    }))
+                    phase = load_summary.load_phase_summary(summary_file, phase_map)
+                    facts_dir = root / "facts"
+                    fact_generator.generate_mcp_eval_fact_files([phase], facts_dir, entity_ref, phase_map)
+                    files = list(facts_dir.glob("*.json"))
+                    if status == "not_evaluated":
+                        self.assertEqual(files, [])
+                    else:
+                        self.assertEqual(len(files), 1)
+                        (fact,) = fact_validator.validate_compass_fact_file(files[0])["facts"]
+                        self.assertEqual(fact["factRef"], fact_ref)
+                        self.assertEqual(fact["entityRef"], entity_ref)
+                        self.assertEqual(fact["data"]["status"], status)
+                        self.assertEqual(fact["data"]["passed"], status == "pass")
+
     def test_phase_reports_and_fact_payloads_cover_all_outcomes_on_rerun(self):
         phase_map = scorecard.load_scorecard(ROOT / "task/generate-compass-facts/config/scorecard.yaml")["phases"]
         fact_ref = "abevalflow:default/mcp_oauth_resource_server"
@@ -280,7 +553,7 @@ class ScorecardFactTests(unittest.TestCase):
 
 
 class TaskWiringTests(unittest.TestCase):
-    def test_oauth_egress_is_scoped_to_conformance_jobs(self):
+    def test_probe_egress_is_scoped_to_its_job_type(self):
         path = ROOT / "task/create-namespace/create-namespace.yaml"
         preparation = yaml.safe_load(path.read_text())["spec"]["steps"][0]["script"]
         with TemporaryDirectory() as directory:
@@ -297,6 +570,7 @@ class TaskWiringTests(unittest.TestCase):
                 "BACKEND_ENDPOINTS": "",
                 "OPENAPI_ENDPOINTS": "",
                 "OAUTH_ENDPOINTS": "192.0.2.10:443",
+                "TOOL_POLICY_ENDPOINTS": "192.0.2.11:8443",
             }
             result = subprocess.run(
                 ["bash", "-s"],
@@ -323,9 +597,13 @@ class TaskWiringTests(unittest.TestCase):
         self.assertEqual(spec["podSelector"]["matchLabels"], {"abevalflow/oauth-access": "true"})
         self.assertEqual(spec["egress"][0]["to"], [{"ipBlock": {"cidr": "192.0.2.10/32"}}])
         self.assertEqual(spec["egress"][0]["ports"], [{"port": 443, "protocol": "TCP"}])
+        spec = policies["mcp-eval-tool-policy-egress"]
+        self.assertEqual(spec["podSelector"]["matchLabels"], {"abevalflow/tool-policy-access": "true"})
+        self.assertEqual(spec["egress"][0]["to"], [{"ipBlock": {"cidr": "192.0.2.11/32"}}])
+        self.assertEqual(spec["egress"][0]["ports"], [{"port": 8443, "protocol": "TCP"}])
 
     @unittest.skipUnless(shutil.which("envsubst"), "envsubst is used by the Task images")
-    def test_job_template_passes_oauth_url_as_data(self):
+    def test_job_template_passes_oauth_url_and_staged_fixture_as_data(self):
         name = "mcp-conformance-eval"
         directory = ROOT / "task" / name
         task = yaml.safe_load((directory / f"{name}.yaml").read_text())
@@ -351,6 +629,7 @@ class TaskWiringTests(unittest.TestCase):
                     "OAUTH_RESOURCE_URL_PARAM": url,
                     "OAUTH_EXPECTED_ISSUER_PARAM": issuer,
                     "OAUTH_METADATA_ORIGIN_PARAM": "",
+                    "TOOL_CHECK_SECRET": "server-specific-fixture",
                 },
                 capture_output=True,
                 text=True,
@@ -358,7 +637,17 @@ class TaskWiringTests(unittest.TestCase):
             )
             output = Path(reports)
             rendered = (output / "conformance-eval-job.yaml").read_text()
-            container = yaml.safe_load(rendered)["spec"]["template"]["spec"]["containers"][0]
+            template = yaml.safe_load(rendered)["spec"]["template"]
+            self.assertEqual(template["metadata"]["labels"], {
+                "abevalflow/mcp-client": "true",
+                "abevalflow/openapi-access": "true",
+                "abevalflow/oauth-access": "true",
+                "abevalflow/tool-policy-access": "true",
+            })
+            pod = template["spec"]
+            container = pod["containers"][0]
+            self.assertEqual(pod["volumes"][0]["secret"], {"secretName": "server-specific-fixture", "optional": True})
+            self.assertEqual(container["volumeMounts"][0]["mountPath"], "/var/run/mcp-tool-check")
             (script,) = container["args"]
             self.assertEqual(container["env"], [{"name": "HOME", "value": "/tmp"}])
 
@@ -367,24 +656,22 @@ class TaskWiringTests(unittest.TestCase):
             python.chmod(0o755)
             captured = output / "probe-args"
             script = script.replace("$$", "$").replace('REPORTS_DIR="/tmp/reports"', 'REPORTS_DIR="$PWD/reports"')
-            subprocess.run(
-                [*container["command"], script],
-                cwd=output,
-                env={**os.environ, "PATH": f"{output}:{os.environ['PATH']}", "PROBE_ARGS": str(captured)},
-                capture_output=True,
-                check=True,
-            )
-            self.assertEqual(
-                captured.read_text().split("\0")[-7:-1],
-                [
-                    "--oauth-resource-url",
-                    url,
-                    "--oauth-expected-issuer",
-                    issuer,
-                    "--oauth-metadata-origin",
-                    "",
-                ],
-            )
+            oauth_args = ["--oauth-resource-url", url, "--oauth-expected-issuer", issuer, "--oauth-metadata-origin", ""]
+            for staged, fixture_args in (
+                ("true", ["--tool-check-fixture", "/var/run/mcp-tool-check/cases.yaml"]),
+                ("false", []),
+            ):
+                with self.subTest(staged=staged):
+                    subprocess.run(
+                        [*container["command"], script],
+                        cwd=output,
+                        env={**os.environ, "PATH": f"{output}:{os.environ['PATH']}", "PROBE_ARGS": str(captured),
+                             "MCP_TOOL_CHECK_STAGED": staged},
+                        capture_output=True,
+                        check=True,
+                    )
+                    expected = oauth_args + fixture_args
+                    self.assertEqual(captured.read_text().split("\0")[-len(expected) - 1:-1], expected)
 
 
 if __name__ == "__main__":

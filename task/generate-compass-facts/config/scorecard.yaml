@@ -38,6 +38,9 @@ phases:
       oauth-resource-server:
         name: Acts as an OAuth 2.1 Resource Server
         fact_ref: "abevalflow:default/mcp_oauth_resource_server"
+      tool-annotations-accurate-and-gateable:
+        name: Tool Annotations Accurate and Individually Gateable
+        fact_ref: "abevalflow:default/mcp_tool_annotations_accurate_and_gateable"
 
   behavioral-eval:
     source: pipeline

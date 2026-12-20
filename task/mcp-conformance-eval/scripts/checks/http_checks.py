@@ -8,6 +8,8 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit, urlunsplit
 from urllib.request import parse_http_list
 
+from jsonschema import Draft202012Validator
+
 from ..mcp_client import MCPClient, MCPConnectionError, ProbeDeadlineExceeded, RpcResponse, http_origin
 from ..models import STATUS_FAIL, STATUS_NOT_EVALUATED, STATUS_PASS, CheckOutcome, make_finding
 
@@ -211,6 +213,23 @@ class OAuthProbeConfig:
 
 OAUTH_RESOURCE_SERVER_CHECK = "oauth-resource-server"
 _AUTH_PARAM = re.compile(r"([^\s=]+)\s*=\s*(.*)")
+_STRING_ARRAY = {"type": "array", "items": {"type": "string"}}
+_OAUTH_METADATA_VALIDATOR = Draft202012Validator({
+    "properties": {
+        "jwks_uri": {"type": "string"},
+        "scopes_supported": _STRING_ARRAY,
+        "bearer_methods_supported": {"type": "array", "items": {"enum": ["header", "body", "query"]}},
+        "resource_signing_alg_values_supported": {
+            "type": "array", "items": {"type": "string", "not": {"const": "none"}},
+        },
+        "authorization_details_types_supported": _STRING_ARRAY,
+        "dpop_signing_alg_values_supported": _STRING_ARRAY,
+        "tls_client_certificate_bound_access_tokens": {"type": "boolean"},
+        "dpop_bound_access_tokens_required": {"type": "boolean"},
+        "signed_metadata": {"type": "string"},
+    },
+    "patternProperties": {r"^resource_(name|documentation|policy_uri|tos_uri)(#[^#]+)?$": {"type": "string"}},
+})
 
 
 def _oauth_metadata_urls(header: str) -> set[str]:
@@ -320,6 +339,13 @@ def _validate_oauth_metadata(content_type: str, body: str, resource: str, issuer
         metadata = None
     if content_type.split(";", 1)[0].strip().lower() != "application/json" or not isinstance(metadata, dict):
         return _oauth_failure("Protected resource metadata must be an application/json object.", "oauth-metadata-json")
+
+    error = next(_OAUTH_METADATA_VALIDATOR.iter_errors(metadata), None)
+    if error is not None:
+        return _oauth_failure(f"Metadata field '{error.path[0]}' has an invalid value.", "oauth-metadata-schema")
+    if "jwks_uri" in metadata and http_origin(metadata["jwks_uri"], require_https=True) is None:
+        return _oauth_failure("Metadata field 'jwks_uri' must be an HTTPS URL.", "oauth-metadata-schema")
+
     signed_metadata = metadata.get("signed_metadata")
     if isinstance(signed_metadata, str) and signed_metadata and (
         "resource" not in metadata or "authorization_servers" not in metadata
@@ -349,8 +375,3 @@ def _validate_oauth_metadata(content_type: str, body: str, resource: str, issuer
         STATUS_PASS,
         "The server challenged unauthenticated requests and advertised valid metadata with the configured issuer.",
     )
-
-
-# ---------------------------------------------------------------------------
-# Orchestrator
-# ---------------------------------------------------------------------------

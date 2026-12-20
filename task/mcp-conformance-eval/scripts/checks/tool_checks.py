@@ -2,10 +2,21 @@
 
 from __future__ import annotations
 
+import json
+import time
+from collections.abc import Iterator
+from contextlib import ExitStack
+from itertools import count
+from pathlib import Path
+from typing import Any
+
+import yaml
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
 from jsonschema.validators import validator_for
+from pydantic import BaseModel, ConfigDict, Field, JsonValue, PositiveFloat, SecretStr
 
+from ..mcp_client import DEFAULT_PROTOCOL_VERSION, MCPClient, MCPConnectionError, RpcResponse, http_origin
 from ..models import STATUS_FAIL, STATUS_NOT_EVALUATED, STATUS_PASS, CheckOutcome, make_finding
 
 
@@ -122,3 +133,275 @@ def check_tool_annotations(tools: list[dict]) -> CheckOutcome:
             "No tools declare behavior-hint annotations (optional in the MCP spec); nothing to verify.",
         )
     return CheckOutcome("tool-annotations", STATUS_PASS, f"All {annotated} annotated tool(s) have well-formed hints.")
+
+
+TOOL_ANNOTATION_POLICY_CHECK = "tool-annotations-accurate-and-gateable"
+
+
+class _ToolCall(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    name: str
+    arguments: dict[str, JsonValue] = Field(default_factory=dict)
+
+
+class _ToolAnnotationCase(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    arguments: dict[str, JsonValue] = Field(default_factory=dict)
+    allowed_as: str
+    denied_as: str
+    observe_as: str
+    observe: _ToolCall
+    denial_error_code: int | None = None
+
+
+class ToolAnnotationFixture(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    server_url: str | None = None
+    protocol_version: str = DEFAULT_PROTOCOL_VERSION
+    request_timeout: PositiveFloat = 10
+    total_timeout: PositiveFloat = 120
+    inventory_as: str
+    identities: dict[str, SecretStr | None]
+    tools: dict[str, _ToolAnnotationCase]
+
+
+def _tool_call_result(response: RpcResponse, request_id: int) -> dict[str, Any] | None:
+    message = response.message
+    if response.status_code != 200 or not isinstance(message, dict):
+        return None
+    result = message.get("result")
+    if message.get("jsonrpc") != "2.0" or message.get("id") != request_id or "error" in message:
+        return None
+    if isinstance(result, dict) and result.get("isError", False) is False:
+        return result
+    return None
+
+
+def _observe_tool_state(response: RpcResponse, request_id: int) -> dict[str, Any] | None:
+    result = _tool_call_result(response, request_id)
+    if result is None:
+        return None
+    snapshot = result.get("structuredContent")
+    if snapshot is None:
+        content = result.get("content")
+        if not isinstance(content, list) or len(content) != 1 or not isinstance(content[0], dict):
+            return None
+        item = content[0]
+        if item.get("type") != "text" or not isinstance(item.get("text"), str):
+            return None
+        try:
+            snapshot = json.loads(item["text"])
+        except ValueError:
+            return None
+    return snapshot if isinstance(snapshot, dict) else None
+
+
+def _snapshot_records(snapshot: dict[str, Any]) -> dict[str, str]:
+    return {key: json.dumps(value, sort_keys=True) for key, value in snapshot.items()}
+
+
+def _probe_annotation_case(
+    name: str, case: _ToolAnnotationCase, hints: dict[str, bool], clients: dict[str, MCPClient], request_ids: Iterator[int]
+) -> tuple[str, str]:
+    observer = clients[case.observe_as]
+
+    def observe() -> dict[str, str] | None:
+        request_id = next(request_ids)
+        snapshot = _observe_tool_state(
+            observer.call_tool(case.observe.name, case.observe.arguments, request_id=request_id), request_id
+        )
+        return _snapshot_records(snapshot) if snapshot is not None else None
+
+    try:
+        before = observe()
+        if before is None:
+            return STATUS_NOT_EVALUATED, "the initial state could not be observed"
+
+        request_id = next(request_ids)
+        denied = clients[case.denied_as].call_tool(name, case.arguments, request_id=request_id)
+        if _tool_call_result(denied, request_id) is not None:
+            return STATUS_FAIL, "the restricted identity successfully called the tool"
+
+        message = denied.message if isinstance(denied.message, dict) else {}
+        error = message.get("error")
+        explicit_denial = (
+            case.denial_error_code is not None
+            and denied.status_code == 200
+            and message.get("jsonrpc") == "2.0"
+            and message.get("id") == request_id
+            and isinstance(error, dict)
+            and error.get("code") == case.denial_error_code
+        )
+        if denied.status_code != 403 and not explicit_denial:
+            return STATUS_NOT_EVALUATED, "the restricted call did not produce a recognizable policy denial"
+
+        after_denial = observe()
+        if after_denial is None:
+            return STATUS_NOT_EVALUATED, "the state after the policy denial could not be observed"
+        if before != after_denial:
+            return STATUS_FAIL, "the tool changed observed state despite the policy denial"
+
+        request_id = next(request_ids)
+        allowed = clients[case.allowed_as].call_tool(name, case.arguments, request_id=request_id)
+        after = observe()
+        if after is None:
+            return STATUS_NOT_EVALUATED, "the state after the permitted call could not be observed"
+    except MCPConnectionError:
+        return STATUS_NOT_EVALUATED, "a tool or observer request could not complete"
+
+    destructive = any(after.get(key) != record for key, record in before.items())
+    if hints["readOnlyHint"] and before != after:
+        return STATUS_FAIL, "the tool changed observed state with readOnlyHint=true"
+    if not hints["readOnlyHint"] and destructive and not hints["destructiveHint"]:
+        return STATUS_FAIL, "the tool changed or removed existing state with destructiveHint=false"
+    if _tool_call_result(allowed, request_id) is None:
+        return STATUS_NOT_EVALUATED, "the permitted fixture call did not succeed"
+    if hints["readOnlyHint"]:
+        return STATUS_PASS, ""
+    if before == after or (hints["destructiveHint"] and not destructive):
+        return STATUS_NOT_EVALUATED, "the fixture did not exercise the declared type of mutation"
+    return STATUS_PASS, ""
+
+
+def _evaluate_tool_annotation_fixture(fixture: ToolAnnotationFixture, *, server_url: str, probe_deadline: float | None = None) -> CheckOutcome:
+    url = fixture.server_url or server_url
+    bearer_tokens = any(token is not None for token in fixture.identities.values())
+    if http_origin(url, require_https=bearer_tokens) is None:
+        return CheckOutcome(
+            TOOL_ANNOTATION_POLICY_CHECK,
+            STATUS_NOT_EVALUATED,
+            "The fixture needs a valid endpoint and HTTPS when using bearer tokens.",
+        )
+    deadline = time.monotonic() + fixture.total_timeout
+    if probe_deadline is not None:
+        deadline = min(deadline, probe_deadline)
+
+    with ExitStack() as stack:
+        clients: dict[str, MCPClient] = {}
+        failed_identities: set[str] = set()
+
+        def connect(identity: str) -> MCPClient | None:
+            if identity not in fixture.identities or identity in failed_identities:
+                return None
+            if identity in clients:
+                return clients[identity]
+
+            token = fixture.identities[identity]
+            client = stack.enter_context(
+                MCPClient(
+                    url,
+                    timeout=fixture.request_timeout,
+                    probe_deadline=deadline,
+                    protocol_version=fixture.protocol_version,
+                    access_token=token.get_secret_value() if token is not None else None,
+                )
+            )
+            try:
+                response = client.initialize()
+                if (
+                    response.status_code == 200
+                    and client.negotiated_version
+                    and client.send_initialized().status_code == 202
+                ):
+                    clients[identity] = client
+                    return client
+            except MCPConnectionError:
+                pass
+            failed_identities.add(identity)
+            return None
+
+        inventory = connect(fixture.inventory_as)
+        if inventory is None:
+            return CheckOutcome(
+                TOOL_ANNOTATION_POLICY_CHECK, STATUS_NOT_EVALUATED, "The inventory identity could not initialize an MCP session."
+            )
+        try:
+            tools, discovery, _ = inventory.list_all_tools()
+        except MCPConnectionError:
+            tools, discovery = [], "incomplete"
+        if discovery != "complete" or not tools:
+            return CheckOutcome(
+                TOOL_ANNOTATION_POLICY_CHECK,
+                STATUS_NOT_EVALUATED,
+                "The inventory identity did not yield a complete, nonempty tool listing.",
+            )
+
+        tool_names = [tool.get("name") for tool in tools]
+        if any(not isinstance(name, str) or not name for name in tool_names) or len(set(tool_names)) != len(tools):
+            reason = "Tool names are missing or duplicated, so tools cannot be identified independently."
+            return CheckOutcome(
+                TOOL_ANNOTATION_POLICY_CHECK,
+                STATUS_FAIL,
+                reason,
+                findings=[make_finding(severity="high", message=reason, rule_id="tool-identity")],
+            )
+
+        findings = []
+        incomplete = []
+        successful = {}
+        request_ids = count(1000)
+        for tool in tools:
+            name = tool["name"]
+            annotations = tool.get("annotations")
+            case = fixture.tools.get(name)
+            if not isinstance(annotations, dict) or any(
+                not isinstance(annotations.get(hint), bool) for hint in ("readOnlyHint", "destructiveHint")
+            ):
+                status, detail = STATUS_FAIL, "explicit boolean readOnlyHint and destructiveHint are required"
+            elif case is None:
+                status, detail = STATUS_NOT_EVALUATED, "no fixture case is configured"
+            elif any(identity not in fixture.identities for identity in (case.allowed_as, case.denied_as, case.observe_as)):
+                status, detail = STATUS_NOT_EVALUATED, "a fixture identity is not configured"
+            elif fixture.identities[case.allowed_as] == fixture.identities[case.denied_as]:
+                status, detail = (
+                    STATUS_NOT_EVALUATED,
+                    "the permitted and restricted identities need distinct credentials",
+                )
+            elif not all(connect(identity) for identity in {case.allowed_as, case.denied_as, case.observe_as}):
+                status, detail = STATUS_NOT_EVALUATED, "a fixture identity could not initialize an MCP session"
+            else:
+                status, detail = _probe_annotation_case(name, case, annotations, clients, request_ids)
+            if status == STATUS_FAIL:
+                findings.append(
+                    make_finding(severity="high", message=f"{name}: {detail}", rule_id="tool-annotation-or-policy")
+                )
+            elif status == STATUS_NOT_EVALUATED:
+                incomplete.append(f"{name}: {detail}")
+            else:
+                successful[name] = case
+
+        permitted_tokens = {fixture.identities[case.allowed_as] for case in successful.values()}
+        for name, case in successful.items():
+            if len(tools) > 1 and fixture.identities[case.denied_as] not in permitted_tokens:
+                incomplete.append(
+                    f"{name}: the restricted identity was not observed succeeding on a different tool"
+                )
+
+        if findings:
+            return CheckOutcome(TOOL_ANNOTATION_POLICY_CHECK, STATUS_FAIL, findings[0]["message"], findings=findings)
+        if incomplete:
+            return CheckOutcome(TOOL_ANNOTATION_POLICY_CHECK, STATUS_NOT_EVALUATED, incomplete[0])
+        return CheckOutcome(
+            TOOL_ANNOTATION_POLICY_CHECK,
+            STATUS_PASS,
+            f"Observed matching annotations and independent access for all {len(tools)} tools.",
+        )
+
+
+def check_tool_annotation_policy(
+    fixture_path: Path | None, *, server_url: str, probe_deadline: float | None
+) -> CheckOutcome:
+    if fixture_path is None or not fixture_path.exists():
+        return CheckOutcome(TOOL_ANNOTATION_POLICY_CHECK, STATUS_NOT_EVALUATED, "The tool annotation fixture was unavailable to the probe.")
+    try:
+        fixture = ToolAnnotationFixture.model_validate(yaml.safe_load(fixture_path.read_text()))
+    except (OSError, ValueError, yaml.YAMLError):
+        return CheckOutcome(
+            TOOL_ANNOTATION_POLICY_CHECK,
+            STATUS_NOT_EVALUATED,
+            "The tool annotation and policy fixture could not be read or validated.",
+        )
+    return _evaluate_tool_annotation_fixture(fixture, server_url=server_url, probe_deadline=probe_deadline)

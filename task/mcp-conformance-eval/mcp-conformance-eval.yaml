@@ -66,6 +66,14 @@ spec:
       type: string
       default: ""
       description: Additional trusted HTTPS origin for metadata hosted separately from MCP.
+    - name: tool-check-secret
+      type: string
+      default: ""
+      description: Component-specific Secret with the cases.yaml tool check fixture.
+    - name: secrets-namespace
+      type: string
+      default: "default"
+      description: Namespace on the target cluster containing the tool check fixture Secret.
     - name: pipeline-run-id
       type: string
       default: ""
@@ -120,6 +128,8 @@ spec:
           value: $(params.oauth-expected-issuer)
         - name: OAUTH_METADATA_ORIGIN_PARAM
           value: $(params.oauth-metadata-origin)
+        - name: TOOL_CHECK_SECRET
+          value: $(params.tool-check-secret)
         - name: JOB_TEMPLATE
           value: $(params.job-template)
       script: |
@@ -146,10 +156,16 @@ spec:
         OAUTH_EXPECTED_ISSUER=$(quote_job_arg "$OAUTH_EXPECTED_ISSUER_PARAM")
         OAUTH_METADATA_ORIGIN=$(quote_job_arg "$OAUTH_METADATA_ORIGIN_PARAM")
         export OAUTH_RESOURCE_URL OAUTH_EXPECTED_ISSUER OAUTH_METADATA_ORIGIN
+        # The optional volume still needs a Secret name when no fixture is selected.
+        export TOOL_CHECK_SECRET="${TOOL_CHECK_SECRET:-mcp-eval-tool-cases}"
+        if [[ ! "$TOOL_CHECK_SECRET" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]]; then
+          echo "ERROR: tool-check-secret must be a Kubernetes Secret name."
+          exit 1
+        fi
 
         # shellcheck disable=SC2016  # envsubst variable spec is intentionally single-quoted
         envsubst \
-          '${JOB_NAME} ${NAMESPACE} ${JOB_TIMEOUT} ${IMAGE} ${SERVER_URL} ${TIMEOUT} ${OPENAPI_URL} ${TASK_MODULE} ${OAUTH_RESOURCE_URL} ${OAUTH_EXPECTED_ISSUER} ${OAUTH_METADATA_ORIGIN}' \
+          '${JOB_NAME} ${NAMESPACE} ${JOB_TIMEOUT} ${IMAGE} ${SERVER_URL} ${TIMEOUT} ${OPENAPI_URL} ${TASK_MODULE} ${OAUTH_RESOURCE_URL} ${OAUTH_EXPECTED_ISSUER} ${OAUTH_METADATA_ORIGIN} ${TOOL_CHECK_SECRET}' \
           < "$JOB_TEMPLATE" \
           > "$(workspaces.reports.path)/conformance-eval-job.yaml"
 
@@ -166,9 +182,33 @@ spec:
           value: $(params.namespace-name)
         - name: JOB_TIMEOUT
           value: $(params.job-timeout)
+        - name: TOOL_CHECK_SECRET
+          value: $(params.tool-check-secret)
+        - name: SECRETS_NAMESPACE
+          value: $(params.secrets-namespace)
       script: |
         #!/usr/bin/env bash
         set -euo pipefail
+
+        TOOL_CHECK_STAGED=false
+        if [ -n "$TOOL_CHECK_SECRET" ]; then
+          if ! CASES=$(oc get secret "$TOOL_CHECK_SECRET" -n "$SECRETS_NAMESPACE" -o 'jsonpath={.data.cases\.yaml}'); then
+            echo "WARNING: Could not read tool check Secret '$TOOL_CHECK_SECRET' in '$SECRETS_NAMESPACE'."
+          elif [ -z "$CASES" ]; then
+            echo "WARNING: Tool check Secret '$TOOL_CHECK_SECRET' has no nonempty cases.yaml key."
+          elif (
+            printf '%s' "$CASES" \
+              | base64 -d \
+              | oc create secret generic "$TOOL_CHECK_SECRET" -n "$NAMESPACE" \
+                  --from-file=cases.yaml=/dev/stdin --dry-run=client -o yaml \
+              | oc apply --server-side -n "$NAMESPACE" -f -
+          ) >/dev/null 2>&1; then
+            TOOL_CHECK_STAGED=true
+          else
+            echo "WARNING: Could not copy cases.yaml to the evaluation namespace '$NAMESPACE'."
+          fi
+          unset CASES
+        fi
 
         # Include pod startup in the probe budget and leave time to emit reports.
         REPORT_RESERVE=10
@@ -177,7 +217,7 @@ spec:
         fi
         PROBE_DEADLINE=$(( $(date +%s) + JOB_TIMEOUT - REPORT_RESERVE ))
         JOB_NAME=$(oc set env --local -f "$(workspaces.reports.path)/conformance-eval-job.yaml" \
-          "MCP_PROBE_DEADLINE=$PROBE_DEADLINE" -o yaml | \
+          "MCP_PROBE_DEADLINE=$PROBE_DEADLINE" "MCP_TOOL_CHECK_STAGED=$TOOL_CHECK_STAGED" -o yaml | \
           oc apply -f - --namespace="$NAMESPACE" -o jsonpath='{.metadata.name}')
         echo "Applied Job $JOB_NAME"
 

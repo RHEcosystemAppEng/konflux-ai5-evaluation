@@ -19,9 +19,15 @@ probes as a Kubernetes Job on the target cluster.
 | oauth-resource-url | Canonical HTTPS MCP endpoint for the OAuth probe | `""` | false |
 | oauth-expected-issuer | Non-default authorization server issuer configured on the test deployment | `""` | false |
 | oauth-metadata-origin | Additional trusted HTTPS origin for metadata hosted separately | `""` | false |
+| tool-check-secret | Component-specific Secret with the `cases.yaml` tool check fixture | `""` | false |
+| secrets-namespace | Namespace on the target cluster containing the fixture Secret | `default` | false |
 | mcp-path | URL path suffix for MCP Streamable HTTP endpoint | `/mcp` | false |
 | job-template | Relative path to the Kubernetes Job template (from task directory) | `templates/mcp-conformance-eval-job.yaml` | false |
 | pipeline-run-id | Pipeline run ID for unique job naming; task run UID used if empty | `""` | false |
+
+The tool annotation accuracy check requires explicit boolean `readOnlyHint` and
+`destructiveHint` values for every tool. The probe uses `destructiveHint` when
+evaluating tools that can modify state.
 
 ## Results
 
