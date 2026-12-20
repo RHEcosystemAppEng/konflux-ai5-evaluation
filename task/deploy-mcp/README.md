@@ -7,6 +7,24 @@ be pre-cloned into the workspace at the `repo-subdir` location (default
 image pull and credential Secrets from the pipeline namespace to the
 ephemeral namespace before deployment.
 
+Charts must not enable `hostNetwork`, define NetworkPolicies, ClusterRoles or
+ClusterRoleBindings, or set the reserved `abevalflow/role` label. The Task
+checks rendered manifests before installation. Helm hooks and CRD installation
+are disabled to prevent bypassing that check.
+Resources with a top-level `items` array must use a Kubernetes List kind.
+Each item must declare its `kind` and `apiVersion`.
+The guard rejects YAML merge keys (`<<`) and binary tags (`!!binary`).
+Namespaced resources must target the evaluation namespace. Omit
+`metadata.namespace` to use Helm's deployment namespace.
+The deployment image must include Python with PyYAML and the executable guard
+at `/opt/deploy_mcp/scripts/policy_guard.py`.
+
+Chart Roles and RoleBindings must stay within the evaluation namespace. A binding
+can grant a Role defined by the chart to a ServiceAccount created by the chart.
+Roles can read ConfigMaps and get specific MCP Secrets listed in `credentials-secrets`.
+When a chart uses RBAC, the target deploy account needs to manage Roles and
+RoleBindings in the evaluation namespace and hold the permissions those Roles grant.
+
 ## Parameters
 
 | name | description | default value | required |
@@ -71,7 +89,7 @@ a Trusted Artifact.
     - name: name
       value: deploy-mcp
     - name: bundle
-      value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/deploy-mcp:0.1.0@sha256:c9427ea7085646fe95296bd1357198ece30ab9855d4f93f9db8c5694c7823235"
+      value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/deploy-mcp:0.1.0@sha256:280465d8a908a0e04c94a573d05e08e8dbe636db0af6a9293c3b1e3910422a3e"
     - name: kind
       value: task
   params:

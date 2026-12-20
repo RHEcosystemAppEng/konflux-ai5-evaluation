@@ -46,7 +46,7 @@ a Trusted Artifact.
     - name: name
       value: mcp-static-eval
     - name: bundle
-      value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-static-eval:0.1.0@sha256:5ee89b25e0a4f09cbd7d0fe64f6d170a3f4f1f64c3d3b3f471df4295973a27ca"
+      value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-static-eval:0.1.0@sha256:41d8d296504f8690254a4bb55d663457f738bc04a8575962d4c3ca7fb86543a3"
     - name: kind
       value: task
   params:

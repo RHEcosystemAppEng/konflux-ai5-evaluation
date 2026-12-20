@@ -74,9 +74,6 @@ def generate_mcp_eval_fact_files(
             if check.status == "not_evaluated":
                 logger.info("Skipping not-evaluated check %s", check.check_id)
                 continue
-            if phase_checks[check.check_id].get("consumed", False):
-                logger.debug("Skipping consumed check %s", check.check_id)
-                continue
 
             fact_ref = phase_checks[check.check_id]["fact_ref"]
             fact_data = build_check_fact_data(check, fact_ref, entity_ref, evaluated_at)

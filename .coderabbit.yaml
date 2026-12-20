@@ -1,0 +1,197 @@
+# yaml-language-server: $schema=https://coderabbit.ai/integrations/schema.v2.json
+inheritance: true
+
+reviews:
+  profile: "chill"
+  auto_approvals:
+    enabled: false
+  high_level_summary: true
+  high_level_summary_in_walkthrough: true
+  poem: false
+
+  # Description only warns (never blocks). Title and linked-issue checks are
+  # off because PR titles are not standardized and PRs are not consistently
+  # tied to issues.
+  pre_merge_checks:
+    description:
+      mode: "warning"
+    title:
+      mode: "off"
+    issue_assessment:
+      mode: "off"
+
+  auto_review:
+    enabled: true
+    drafts: false
+    # Also review PRs targeting branches other than the default branch.
+    base_branches:
+      - ".*"
+    # 0 disables pause so every push keeps getting reviewed.
+    auto_pause_after_reviewed_commits: 0
+    ignore_title_keywords:
+      - "wip:"
+      - "[WIP]"
+    labels:
+      - "!hold"
+    ignore_usernames:
+      - "red-hat-konflux-kflux-prd-rh02[bot]"
+
+  path_filters:
+    - "!**/*.svg"
+    - "!**/*.png"
+    - "!**/*.jpg"
+    - "!**/*.pyc"
+    - "!**/__pycache__/**"
+    - "!.tmp/**"
+    - "!.superpowers/**"
+
+  path_instructions:
+    # Files synced from konflux-ci/task-repo-shared-ci via cruft: edits here
+    # should go upstream, so only flag correctness or security problems.
+    - path: ".github/{workflows,actions,scripts}/**"
+      instructions: >-
+        Most files here carry a <TEMPLATED FILE!> header and are synced from
+        konflux-ci/task-repo-shared-ci via cruft. For templated files, report
+        only real bugs or security issues (unpinned actions, excessive
+        permissions, script injection from untrusted input) and suggest
+        sending changes upstream instead of local edits. Skip style nits.
+
+    - path: ".cruft.json"
+      instructions: >-
+        Managed by cruft. Flag manual edits that are not part of a shared-CI
+        update.
+
+    - path: "SHARED-CI.md"
+      instructions: >-
+        Templated file from task-repo-shared-ci. Skip review.
+
+    # -oci-ta variants are generated from recipe.yaml + the base task with
+    # hack/generate-ta-tasks.sh; hand edits get overwritten.
+    - path: "task/*-oci-ta/*-oci-ta.yaml"
+      instructions: >-
+        Generated from the base task and recipe.yaml via
+        hack/generate-ta-tasks.sh. Do not review line by line or suggest
+        direct edits; the check-ta CI workflow already fails when this file
+        differs from the generator output, so do not try to verify that.
+        If something looks wrong, point to the base task or recipe.yaml.
+        Flag only changes the generator could not have produced, such as
+        edits in this file with no matching change to the base task or
+        recipe in the same PR.
+
+    - path: "task/*-oci-ta/recipe.yaml"
+      instructions: >-
+        Recipe for generating the Trusted Artifacts variant. Check that
+        base points at the right task, workspace removal and the
+        /var/workdir path replacements are consistent with the base task,
+        and that the regenerated -oci-ta task is included in the PR.
+        Look for base-task patterns the recipe may not translate: hardcoded
+        $(workspaces.source.path) usages not covered by replacements, new
+        steps that read or write the source directory without the workdir
+        volume mount, and steps that run before use-trusted-artifact.
+
+    - path: "task/!(*-oci-ta)/*.yaml"
+      instructions: >-
+        Tekton Task (tekton.dev/v1). If this task has an -oci-ta sibling
+        (task/NAME-oci-ta/ with a recipe.yaml), flag changes that the
+        recipe may not translate: hardcoded $(workspaces.source.path)
+        usages, new steps touching the source directory, or step ordering
+        that conflicts with use-trusted-artifact; and remind the author to
+        regenerate the sibling with hack/generate-ta-tasks.sh. Also check:
+        app.kubernetes.io/version is
+        bumped when behavior changes and matches the top CHANGELOG.md entry;
+        every param and result is documented in the description and README;
+        steps pin images by digest and set resource limits and a non-root
+        securityContext where possible; credentials come from Secrets or
+        workspaces and are never echoed or committed; shell steps use
+        `set -euo pipefail`, quote variables, and write results with jq or
+        printf rather than string concatenation; new workspaces are covered
+        by .ta-ignore.yaml or have an -oci-ta sibling. Report correctness,
+        security and contract breaks; skip wording nits.
+
+    - path: "task/!(*-oci-ta)/CHANGELOG.md"
+      instructions: >-
+        Must have a new entry whenever the task YAML changes, with a version
+        matching the task's app.kubernetes.io/version label. Do not nitpick
+        prose.
+
+    - path: "task/*-oci-ta/CHANGELOG.md"
+      instructions: >-
+        Written by hand, not generated. Needs an entry when the behavior of
+        the -oci-ta variant changes, whether from a base task change or a
+        recipe.yaml change, with a version matching the task's
+        app.kubernetes.io/version label. Do not nitpick prose.
+
+    - path: "task/*/README.md"
+      instructions: >-
+        Params, results and workspaces listed here must match the task YAML.
+        Flag drift only; skip prose polish.
+
+    - path: "task/*/tests/**"
+      instructions: >-
+        Tekton task tests (run via .github/scripts/test_tekton_tasks.sh with
+        pre-apply-task-hook.sh stubs). Check that tests cover the changed
+        behavior including failure paths, that mocks do not hide real
+        failures, and that no real credentials or registries are used.
+
+    - path: "pipelines/**"
+      instructions: >-
+        Tekton Pipelines. Check param and result wiring between tasks
+        (names, types, runAfter and when conditions), that task bundles or
+        refs are pinned, and that workspaces are passed consistently.
+        Flag wiring errors that would only fail at runtime.
+
+    - path: ".tekton/**"
+      instructions: >-
+        Konflux PipelineRun definitions (pull-request and push pairs). Keep
+        each pair consistent: same params, workspaces and pipeline refs,
+        differing only in event-specific CEL expressions and image tags.
+        Flag secrets in plain text or mismatched pairs.
+
+    - path: "containers/**/Containerfile"
+      instructions: >-
+        Base images must be pinned by tag and digest, final image should
+        run as non-root, avoid curl-pipe-to-shell, and clean package
+        manager caches. Flag supply-chain risks; skip style nits.
+
+    - path: "hack/**"
+      instructions: >-
+        Developer and CI helper scripts. Check quoting, error handling
+        (set -euo pipefail), and that paths still match the task/ layout
+        used by SHARED-CI.md. Never print credential values.
+
+    - path: "tests/**"
+      instructions: >-
+        Python tests for the evaluation tasks. Focus on tests that cannot
+        fail (missing assertions) and flaky external dependencies.
+
+    - path: "docs/**"
+      instructions: >-
+        Documentation. Verify commands, task names and params match the
+        current task YAML; skip prose style.
+
+    - path: "README.md"
+      instructions: >-
+        The supported-task catalog must list every task under task/ (except
+        generated -oci-ta variants if documented as such). Flag missing or
+        stale entries.
+
+    - path: "**"
+      instructions: >-
+        This repository is a shared Konflux Tekton task and pipeline catalog
+        for MCP server and agent-skill evaluation. Prefer short reviews:
+        correctness, security and secret leakage first. Do not nitpick
+        formatting or minor wording; yamllint and checkton already run in CI.
+
+chat:
+  auto_reply: true
+  allow_non_org_members: false
+
+knowledge_base:
+  opt_out: false
+  web_search:
+    enabled: false
+  code_guidelines:
+    enabled: true
+    filePatterns:
+      - files: "SHARED-CI.md"
+        applyTo: "task/**, pipelines/**, .tekton/**, hack/**"

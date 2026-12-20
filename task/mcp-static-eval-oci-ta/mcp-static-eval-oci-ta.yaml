@@ -24,7 +24,7 @@ spec:
       default: ""
     - name: mcp-eval-image
       description: MCP eval image with the scanners (gitleaks, semgrep, licensee)
-        and the pipeline code (scripts, abevalflow.mcp) baked in at PYTHONPATH=/opt.
+        and the static evaluation scripts.
       type: string
       default: quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1
     - name: source-subdir

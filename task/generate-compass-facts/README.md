@@ -45,7 +45,7 @@ This task does not read Secrets.
     - name: name
       value: generate-compass-facts
     - name: bundle
-      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/generate-compass-facts:0.1.0@sha256:dcd2fbb53956d5673fb1424ecca3d5fbf3c10e7323fbc002fe06afce3a3cedfe
+      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/generate-compass-facts:0.1.0@sha256:5692cee6dec5d55004698cbcbcbdefff007a6c029704e1045381c15f3c7cf293
     - name: kind
       value: task
   params:

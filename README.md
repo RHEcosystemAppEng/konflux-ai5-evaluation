@@ -31,8 +31,8 @@ Pushes to `main` that change the Pipeline or its publish configuration publish
 a bundle tagged with the commit SHA. Pin that bundle's digest in consumers.
 
 Automatic tier selection uses the `tiers` result of `check-pr-label`.
-The rh-sre and Telco examples pin 0.3.0. Version 0.4.0 supports that tier
-selector and the generic label check. Both consumers keep their existing
+The rh-sre and Telco examples pin 0.3.0. Versions 0.4.0 and later support that
+tier selector and the generic label check. Both consumers keep their existing
 Task name and inputs when updating the bundle digest.
 [Check the bundle interface](docs/build-and-update.md#inspect-a-consumers-bundles). With
 `tiers: auto`, the Pipeline looks up labels in the repository specified by
@@ -57,7 +57,7 @@ from its digest-pinned bundle with `resourceKind: pipelinerun`.
 | [aeh-skill-eval](task/aeh-skill-eval/README.md) | 4.0.0 | Evaluate the package, emit schema-2 signed scores and attach complete reports |
 | [verify-plugin-evidence](task/verify-plugin-evidence/README.md) | 1.0.0 | Bind actual image, package inventory, report hashes and score evidence |
 | [collect-plugin-context](task/collect-plugin-context/README.md) | 1.0.0 | Collect ownership, lifecycle and requested Compass observations |
-| [check-pr-label](task/check-pr-label/README.md) | 0.4.0 | Check a PR or MR for a label, or resolve plugin evaluation tiers. |
+| [check-pr-label](task/check-pr-label/README.md) | 0.4.1 | Check a PR or MR for a label, or resolve plugin evaluation tiers. |
 | [parse-snapshot](task/parse-snapshot/README.md) | 0.1.0 | Parses a Konflux Snapshot JSON to extract component image, git URL, revision, and name |
 | [create-namespace](task/create-namespace/README.md) | 0.1.0 | Creates an ephemeral namespace on a remote cluster for MCP server evaluation |
 | [deploy-mcp](task/deploy-mcp/README.md) | 0.1.0 | Deploys an MCP server into the ephemeral namespace via Helm chart |

@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run the MCP conformance evaluation gates over the three-state check result files.
 
-Reads the ``<check>-check.json`` files produced by the conformance evaluation probe
-and the Compass-consume step, evaluates each gate, and writes results:
+Reads the ``<check>-check.json`` files produced by the conformance probe, evaluates
+each gate, and writes the following files.
 
 - ``<check>-result.json`` per gate (the full GateResult) → results directory
 - ``conformance-eval-summary.json`` (overall pass/fail + per-check summary) → reports directory

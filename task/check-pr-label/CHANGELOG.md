@@ -4,6 +4,13 @@
 
 *Nothing yet.*
 
+## 0.4.1
+
+### Fixed
+
+- Apply the status filter before choosing the newest PR/MR for a generic commit lookup.
+- Check the label directly when the caller supplies a PR/MR number or context provides one.
+
 ## 0.4.0
 
 - Support the generic `has-label` and plugin `tiers` / `should-evaluate`
@@ -46,8 +53,7 @@
 
 - Check GitHub PRs and GitLab MRs for a caller-specified label and optional status.
 - Select requests by explicit PR/MR number, caller-provided metadata, or commit SHA when no number is available.
-- Return the `has-label` result without falling back to commit lookup after a direct lookup failure.
+- Fail direct lookups without falling back to commit lookup.
 - Read Git credentials from a configurable Secret name and key.
-- Select only the most recently created associated PR/MR during commit lookup and warn when multiple candidates exist.
-- Apply the optional status filter after selecting the PR/MR.
-- Fail without writing a result when credentials are missing, lookup or response validation fails, or no associated PR/MR exists.
+- During commit lookup, filter associated PRs/MRs by the requested status before selecting the newest. Warn if multiple eligible requests remain.
+- Fail without writing a result when credentials are missing, lookup or response validation fails, or no eligible PR/MR is found.

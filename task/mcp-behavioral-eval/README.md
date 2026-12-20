@@ -60,7 +60,7 @@ ephemeral evaluation namespace.
     - name: name
       value: mcp-behavioral-eval
     - name: bundle
-      value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-behavioral-eval:0.1.0@sha256:8352e788043e7ecbf9248542bf269b5685e6abfd8ca657f662d9b5dbcf431642"
+      value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-behavioral-eval:0.1.0@sha256:5eef0adf2d0e85e0b27d2781822b8a56a6cf5005b560a888f8310becb45ec7e4"
     - name: kind
       value: task
   params:
