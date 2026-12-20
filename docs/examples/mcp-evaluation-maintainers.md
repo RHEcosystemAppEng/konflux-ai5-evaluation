@@ -147,7 +147,7 @@ subjects:
 #### Confine each ServiceAccount to its own namespaces
 
 RBAC cannot match a name prefix or an owner, so the roles above let every server
-ServiceAccount create, change and delete *any* namespace, and create RoleBindings
+ServiceAccount create, list and delete *any* namespace, and create RoleBindings
 in any namespace. The prefix check in `teardown-namespace` runs on the client and
 does not stop someone who holds the kubeconfig from running `oc delete namespace`
 directly. Two `ValidatingAdmissionPolicy` resources close the gap. They apply
