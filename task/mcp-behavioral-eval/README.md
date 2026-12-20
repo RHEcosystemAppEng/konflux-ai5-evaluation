@@ -20,7 +20,7 @@ configurable task suites.
 | mcp-path | URL path suffix for MCP Streamable HTTP endpoint | `/mcp` | false |
 | job-template | Relative path to the Kubernetes Job template (from task directory) | `templates/mcp-behavioral-eval-job.yaml` | false |
 | suites-dir | Relative path to the mcpchecker task suites directory (from task directory) | `suites/default` | false |
-| secrets-namespace | Namespace on the target cluster where LLM secrets are stored | `default` | false |
+| secrets-namespace | Namespace on the target cluster where LLM secrets are stored | `mcp-eval-secrets` | false |
 | pipeline-run-id | Pipeline run ID for provenance tracking and unique job naming | `""` | false |
 | component-name | MCP server name being evaluated | | true |
 
@@ -40,7 +40,7 @@ configurable task suites.
 ## Secrets
 
 Secrets are read from the **target test cluster** (in the namespace
-specified by `secrets-namespace`, default `default`) and copied into the
+specified by the `secrets-namespace` param, default `mcp-eval-secrets`) and copied into the
 ephemeral evaluation namespace.
 
 | Secret (param) | Keys | Source | Purpose |

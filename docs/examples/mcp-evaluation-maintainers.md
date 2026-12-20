@@ -26,7 +26,7 @@ flowchart LR
     subgraph ids["namespace: mcp-eval"]
       sa["ServiceAccount per server<br/>mcp-eval-#lt;server#gt;-sa"]
     end
-    subgraph def["namespace: default"]
+    subgraph def["namespace: mcp-eval-secrets"]
       creds[/"Secrets<br/>mcp-eval-llm-agent<br/>mcp-eval-llm-judge<br/>mcp-eval-compass<br/>mcp-eval-ca"/]
     end
     subgraph run["namespace: mcp-eval-#lt;run#gt; (per run)"]
@@ -73,15 +73,15 @@ flowchart LR
   to itself, only inside them. One server cannot read or change another server's
   runs.
 - LLM and Compass credentials are stored only on the target cluster. The
-  tasks copy them from `default` into the per-run namespace at run time. All
+  tasks copy them from `mcp-eval-secrets` into the per-run namespace at run time. All
   servers can read the shared Secrets; the copies in a run namespace are
   readable only by the server that owns it.
 
 ## Target cluster setup
 
 Perform this setup once, as a cluster-admin on the target cluster. The shared
-Secrets, their Role and RoleBinding are created in the `default` namespace; the
-per-server ServiceAccounts live in `mcp-eval`; ClusterRoles, ClusterRoleBindings
+Secrets, their Role and RoleBinding are created in the dedicated
+`mcp-eval-secrets` namespace; the per-server ServiceAccounts live in `mcp-eval`; ClusterRoles, ClusterRoleBindings
 and admission policies are cluster-wide. Nothing here changes when you onboard
 a server.
 
@@ -329,14 +329,23 @@ rules:
 ### 4. RBAC: read the evaluation Secrets
 
 Every server ServiceAccount (the group `system:serviceaccounts:mcp-eval`) can read
-the shared Secrets in `default`, so tasks can copy them into the run namespace.
+the shared Secrets in `mcp-eval-secrets`, so tasks can copy them into the run namespace.
+Keep this namespace dedicated to these Secrets: do not run workloads in it or
+grant other users access to it.
 
 ```yaml
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: mcp-eval-secrets
+  labels:
+    app.kubernetes.io/name: mcp-eval
+---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
   name: mcp-eval-secret-r
-  namespace: default
+  namespace: mcp-eval-secrets
   labels:
     app.kubernetes.io/name: mcp-eval
 rules:
@@ -353,7 +362,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
   name: mcp-eval-secret-rb
-  namespace: default
+  namespace: mcp-eval-secrets
   labels:
     app.kubernetes.io/name: mcp-eval
 roleRef:
@@ -378,25 +387,25 @@ subjects:
 #### Example: create the Secrets
 
 ```bash
-oc create secret generic mcp-eval-llm-agent --namespace=default \
+oc create secret generic mcp-eval-llm-agent --namespace=mcp-eval-secrets \
   --from-literal=openai-api-key='<api-key>' \
   --from-literal=openai-base-url='<openai-compatible-endpoint>/v1' \
   --from-literal=anthropic-api-key='' \
   --from-literal=anthropic-base-url='' \
   --from-literal=model-name='openai:<model>'
 
-oc create secret generic mcp-eval-llm-judge --namespace=default \
+oc create secret generic mcp-eval-llm-judge --namespace=mcp-eval-secrets \
   --from-literal=openai-api-key='<api-key>' \
   --from-literal=openai-base-url='<openai-compatible-endpoint>/v1' \
   --from-literal=anthropic-api-key='' \
   --from-literal=anthropic-base-url='' \
   --from-literal=model-name='openai:<judge-model>'
 
-oc create secret generic mcp-eval-compass --namespace=default \
+oc create secret generic mcp-eval-compass --namespace=mcp-eval-secrets \
   --from-literal=api-key='<compass-api-key>' \
   --from-literal=compass-url='<compass-soundcheck-url>'
 
-oc create secret generic mcp-eval-ca --namespace=default \
+oc create secret generic mcp-eval-ca --namespace=mcp-eval-secrets \
   --from-file=ca.crt=<path-to-ca-certificate>
 ```
 
@@ -503,7 +512,7 @@ oc delete namespace <mcp-eval-...>                         # remove one
 
 ### Rotate a credential
 
-Replace the Secret in `default` (`oc create secret ... --dry-run=client -o yaml | oc apply -f -`).
+Replace the Secret in `mcp-eval-secrets` (`oc create secret ... --dry-run=client -o yaml | oc apply -f -`).
 Per-run namespaces copy credentials at run time, so the next run picks up the
 new value; no pipeline change is needed. To rotate an MCP server kubeconfig,
 delete its `mcp-eval-<mcp-server-name>-sa-token` Secret in `mcp-eval` (this revokes the token),

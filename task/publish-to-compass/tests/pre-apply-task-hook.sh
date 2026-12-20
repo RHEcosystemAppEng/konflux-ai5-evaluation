@@ -29,13 +29,15 @@ rules:
     verbs: ["get", "list", "watch"]
 EOF
 
-# Grant access to read/write secrets in default namespace
+# Create the shared secrets namespace and grant access to its secrets
+kubectl create namespace mcp-eval-secrets --dry-run=client -o yaml | kubectl apply -f -
+
 kubectl apply -f - <<EOF
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: default-namespace-secrets
-  namespace: default
+  name: mcp-eval-secrets-access
+  namespace: mcp-eval-secrets
 rules:
   - apiGroups: [""]
     resources: ["secrets"]
@@ -44,12 +46,12 @@ rules:
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: test-default-secrets
-  namespace: default
+  name: test-mcp-eval-secrets
+  namespace: mcp-eval-secrets
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: default-namespace-secrets
+  name: mcp-eval-secrets-access
 subjects:
   - kind: ServiceAccount
     name: appstudio-pipeline
@@ -71,14 +73,14 @@ subjects:
     namespace: ${TEST_NS}
 EOF
 
-# Create dummy Compass secret in default namespace for the test
+# Create dummy Compass secret in mcp-eval-secrets namespace for the test
 # (The task will copy it to the ephemeral namespace)
 kubectl apply -f - <<EOF
 apiVersion: v1
 kind: Secret
 metadata:
   name: mcp-eval-compass
-  namespace: default
+  namespace: mcp-eval-secrets
 type: Opaque
 stringData:
   api-key: dummy-api-key

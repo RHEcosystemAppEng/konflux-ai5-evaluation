@@ -15,7 +15,7 @@ mode.
 | facts-dir | Workspace-relative directory containing fact payload JSON files | `facts` | false |
 | namespace-name | Ephemeral namespace on the target cluster | | true |
 | compass-secret | Secret containing `api-key`, `compass-url`, and `entity-ref` | `mcp-eval-compass` | false |
-| secrets-namespace | Target-cluster namespace containing the Compass Secret | `default` | false |
+| secrets-namespace | Target-cluster namespace containing the Compass Secret | `mcp-eval-secrets` | false |
 | configmap-name | Temporary ConfigMap used to mount fact files | `compass-facts` | false |
 | dry-run | Set to `false` to publish; otherwise only report intended POSTs | `true` | false |
 | job-timeout | Publisher Job timeout in seconds | `120` | false |

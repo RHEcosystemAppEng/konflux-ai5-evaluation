@@ -32,7 +32,7 @@ spec:
       type: string
       default: "mcp-eval-llm-agent"
       description: >-
-        Name of the Secret on the target cluster (in the default namespace)
+        Name of the Secret on the target cluster (in the `secrets-namespace` parameter)
         containing LLM credentials. Keys: openai-api-key, openai-base-url,
         anthropic-api-key, anthropic-base-url (fill only the active
         provider), and model-name (e.g. "openai:gpt-4o"). Copied into
@@ -41,7 +41,7 @@ spec:
       type: string
       default: "mcp-eval-llm-judge"
       description: >-
-        Name of the Secret on the target cluster (in the default namespace)
+        Name of the Secret on the target cluster (in the `secrets-namespace` parameter)
         containing the judge LLM model name. Only the model key is used;
         credentials come from the agent secret (mcpchecker shares provider
         env vars between agent and judge).
@@ -49,7 +49,7 @@ spec:
       type: string
       default: "mcp-eval-ca"
       description: >-
-        Name of the Secret on the target cluster (in the default namespace)
+        Name of the Secret on the target cluster (in the `secrets-namespace` parameter)
         containing the CA certificate bundle for internal LLM endpoints.
         Key: ca.crt. Mounted into the mcpchecker container trust store.
         Optional — if the secret does not exist, TLS uses default system CAs.
@@ -79,10 +79,10 @@ spec:
         Relative path to the mcpchecker task suites directory (from task directory).
     - name: secrets-namespace
       type: string
-      default: "default"
+      default: "mcp-eval-secrets"
       description: >-
         Namespace on the target cluster where LLM secrets (agent, judge,
-        CA) are stored. Defaults to the default namespace.
+        CA) are stored.
     - name: pipeline-run-id
       type: string
       default: ""

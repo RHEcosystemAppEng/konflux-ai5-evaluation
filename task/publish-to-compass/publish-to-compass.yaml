@@ -41,10 +41,10 @@ spec:
         Optional - if not present, system CA bundle is used.
     - name: secrets-namespace
       type: string
-      default: "default"
+      default: "mcp-eval-secrets"
       description: >-
         Namespace on the target cluster where the Compass secret is
-        stored. Defaults to the default namespace.
+        stored.
     - name: configmap-name
       type: string
       default: "compass-facts"
