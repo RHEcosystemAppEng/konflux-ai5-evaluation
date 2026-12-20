@@ -16,6 +16,9 @@ probes as a Kubernetes Job on the target cluster.
 | timeout | Per-request HTTP timeout (seconds) | `30` | false |
 | job-timeout | Timeout for probe Job (seconds) | `300` | false |
 | openapi-url | Explicit OpenAPI contract URL | `""` | false |
+| oauth-resource-url | Canonical HTTPS MCP endpoint for the OAuth probe | `""` | false |
+| oauth-expected-issuer | Non-default authorization server issuer configured on the test deployment | `""` | false |
+| oauth-metadata-origin | Additional trusted HTTPS origin for metadata hosted separately | `""` | false |
 | mcp-path | URL path suffix for MCP Streamable HTTP endpoint | `/mcp` | false |
 | job-template | Relative path to the Kubernetes Job template (from task directory) | `templates/mcp-conformance-eval-job.yaml` | false |
 | pipeline-run-id | Pipeline run ID for unique job naming; task run UID used if empty | `""` | false |

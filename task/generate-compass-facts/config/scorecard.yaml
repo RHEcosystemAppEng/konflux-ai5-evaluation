@@ -35,6 +35,9 @@ phases:
       openapi-conformance:
         name: OpenAPI Conformance
         fact_ref: "abevalflow:default/mcp_openapi_conformance"
+      oauth-resource-server:
+        name: Acts as an OAuth 2.1 Resource Server
+        fact_ref: "abevalflow:default/mcp_oauth_resource_server"
 
   behavioral-eval:
     source: pipeline

@@ -11,6 +11,7 @@ spec:
       labels:
         abevalflow/mcp-client: "true"
         abevalflow/openapi-access: "true"
+        abevalflow/oauth-access: "true"
     spec:
       restartPolicy: Never
       containers:
@@ -30,7 +31,10 @@ spec:
                 --server-url "${SERVER_URL}" \
                 --reports-dir "$REPORTS_DIR" \
                 --timeout "${TIMEOUT}" \
-                --openapi-url "${OPENAPI_URL}"
+                --openapi-url "${OPENAPI_URL}" \
+                --oauth-resource-url ${OAUTH_RESOURCE_URL} \
+                --oauth-expected-issuer ${OAUTH_EXPECTED_ISSUER} \
+                --oauth-metadata-origin ${OAUTH_METADATA_ORIGIN}
 
               echo "=== Probe reports ==="
               for f in "$REPORTS_DIR"/*.json; do

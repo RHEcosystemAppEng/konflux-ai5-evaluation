@@ -54,6 +54,18 @@ spec:
         URL path suffix appended to the service endpoint for the MCP
         Streamable HTTP transport. The MCP spec mandates /mcp but some
         servers may mount the endpoint at a different path.
+    - name: oauth-resource-url
+      type: string
+      default: ""
+      description: Canonical HTTPS MCP endpoint for the OAuth challenge and metadata check.
+    - name: oauth-expected-issuer
+      type: string
+      default: ""
+      description: Non-default issuer configured on the OAuth test deployment.
+    - name: oauth-metadata-origin
+      type: string
+      default: ""
+      description: Additional trusted HTTPS origin for metadata hosted separately from MCP.
     - name: pipeline-run-id
       type: string
       default: ""
@@ -102,6 +114,12 @@ spec:
           value: $(params.timeout)
         - name: OPENAPI_URL
           value: $(params.openapi-url)
+        - name: OAUTH_RESOURCE_URL_PARAM
+          value: $(params.oauth-resource-url)
+        - name: OAUTH_EXPECTED_ISSUER_PARAM
+          value: $(params.oauth-expected-issuer)
+        - name: OAUTH_METADATA_ORIGIN_PARAM
+          value: $(params.oauth-metadata-origin)
         - name: JOB_TEMPLATE
           value: $(params.job-template)
       script: |
@@ -118,9 +136,20 @@ spec:
         RUN_ID=$(printf '%s' "$_ID" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g' | cut -c1-40)
         export JOB_NAME="${TASK_NAME}-${RUN_ID}"
 
+        # Render one Bash word and preserve its dollar signs through Kubernetes expansion.
+        quote_job_arg() {
+          local quoted
+          LC_ALL=C printf -v quoted '%q' "$1"
+          printf '%s' "${quoted//\$/\$\$}"
+        }
+        OAUTH_RESOURCE_URL=$(quote_job_arg "$OAUTH_RESOURCE_URL_PARAM")
+        OAUTH_EXPECTED_ISSUER=$(quote_job_arg "$OAUTH_EXPECTED_ISSUER_PARAM")
+        OAUTH_METADATA_ORIGIN=$(quote_job_arg "$OAUTH_METADATA_ORIGIN_PARAM")
+        export OAUTH_RESOURCE_URL OAUTH_EXPECTED_ISSUER OAUTH_METADATA_ORIGIN
+
         # shellcheck disable=SC2016  # envsubst variable spec is intentionally single-quoted
         envsubst \
-          '${JOB_NAME} ${NAMESPACE} ${JOB_TIMEOUT} ${IMAGE} ${SERVER_URL} ${TIMEOUT} ${OPENAPI_URL} ${TASK_MODULE}' \
+          '${JOB_NAME} ${NAMESPACE} ${JOB_TIMEOUT} ${IMAGE} ${SERVER_URL} ${TIMEOUT} ${OPENAPI_URL} ${TASK_MODULE} ${OAUTH_RESOURCE_URL} ${OAUTH_EXPECTED_ISSUER} ${OAUTH_METADATA_ORIGIN}' \
           < "$JOB_TEMPLATE" \
           > "$(workspaces.reports.path)/conformance-eval-job.yaml"
 

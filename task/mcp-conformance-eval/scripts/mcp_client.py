@@ -23,6 +23,7 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -30,6 +31,20 @@ DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 ACCEPT_HEADER = "application/json, text/event-stream"
 CLIENT_INFO = {"name": "mcp-conformance-eval-probe", "version": "0.1"}
 _SSE_LINE_ENDING = re.compile(r"\r\n|\r|\n")
+
+
+def http_origin(url: str, *, require_https: bool = False) -> tuple[str, str, int] | None:
+    """Return the origin of an absolute HTTP URL without credentials or a fragment."""
+    if not url or any(ord(char) <= 32 or char in "\\#\x7f" for char in url):
+        return None
+    try:
+        parts = urlsplit(url)
+        schemes = ("https",) if require_https else ("http", "https")
+        if parts.scheme in schemes and parts.hostname and parts.username is None and parts.port != 0:
+            return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        pass
+    return None
 
 
 @dataclass
@@ -173,6 +188,7 @@ class MCPClient:
         *,
         include_session: bool = True,
         include_version: bool = True,
+        read_body: bool = True,
     ) -> RpcResponse:
         """POST a JSON-encoded payload and return the parsed response.
 
@@ -194,7 +210,9 @@ class MCPClient:
             ):
                 content_type = resp.headers.get("content-type", "")
                 notification_body_present = False
-                if request_id is None:
+                if not read_body:
+                    message = None
+                elif request_id is None:
                     # The notification response is valid only if the body is empty.
                     notification_body_present = bool(next(resp.iter_bytes(), b""))
                     message = None
@@ -214,11 +232,11 @@ class MCPClient:
                     message=message,
                     notification_body_present=notification_body_present,
                 )
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL, UnicodeError) as exc:
             raise MCPConnectionError(str(exc)) from exc
 
     # -- plain GET (non-JSON-RPC, e.g. fetching an OpenAPI contract) ---------
-    def get(self, url: str) -> tuple[int, str, str]:
+    def get(self, url: str, *, follow_redirects: bool = True) -> tuple[int, str, str]:
         """GET ``url`` and return ``(status_code, content_type, text)``.
 
         A plain HTTP GET, not a JSON-RPC call - used to fetch side artifacts such
@@ -229,13 +247,15 @@ class MCPClient:
         headers = {"Accept": "application/json, application/yaml, text/yaml, */*"}
         try:
             with self._within_probe_deadline():
-                resp = self._client.get(url, headers=headers, follow_redirects=True)
-        except httpx.HTTPError as exc:
+                resp = self._client.get(url, headers=headers, follow_redirects=follow_redirects)
+        except (httpx.HTTPError, httpx.InvalidURL, UnicodeError) as exc:
             raise MCPConnectionError(str(exc)) from exc
         return resp.status_code, resp.headers.get("content-type", ""), resp.text
 
     # -- MCP protocol helpers ----------------------------------------------
-    def initialize(self, *, request_id: Any = 1, params: dict[str, Any] | None = None) -> RpcResponse:
+    def initialize(
+        self, *, request_id: Any = 1, params: dict[str, Any] | None = None, read_body: bool = True
+    ) -> RpcResponse:
         """Send the ``initialize`` request and capture session id + negotiated version."""
         body = {
             "jsonrpc": "2.0",
@@ -250,7 +270,7 @@ class MCPClient:
         }
         # No Mcp-Session-Id yet, and MCP-Protocol-Version is a post-init header
         # (the version is negotiated via the params body here).
-        resp = self.post(body, include_session=False, include_version=False)
+        resp = self.post(body, include_session=False, include_version=False, read_body=read_body)
         # Session id lives in the response headers (case-insensitive).
         for key, value in resp.headers.items():
             if key.lower() == "mcp-session-id":

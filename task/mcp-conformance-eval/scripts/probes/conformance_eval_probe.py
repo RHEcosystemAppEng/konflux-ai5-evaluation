@@ -20,7 +20,13 @@ import time
 from pathlib import Path
 
 from ..checks import CONFORMANCE_EVAL_CHECKS
-from ..checks.http_checks import check_http_support, check_openapi_conformance, check_rate_limiting
+from ..checks.http_checks import (
+    OAuthProbeConfig,
+    check_http_support,
+    check_oauth_resource_server,
+    check_openapi_conformance,
+    check_rate_limiting,
+)
 from ..checks.protocol_checks import check_protocol_compliance, initialized_notification_accepted
 from ..checks.tool_checks import check_schema_conformance, check_tool_annotations
 from ..mcp_client import MCPClient, MCPConnectionError
@@ -44,6 +50,7 @@ def probe_all(
     timeout: float = 30.0,
     openapi_url: str | None = None,
     probe_deadline: float | None = None,
+    oauth: OAuthProbeConfig | None = None,
 ) -> list[CheckOutcome]:
     """Run every live conformance evaluation check against ``server_url``.
 
@@ -94,6 +101,10 @@ def probe_all(
                         outcome.status = STATUS_NOT_EVALUATED
                         outcome.reason = incomplete_reason
 
+        openapi_outcome = check_openapi_conformance(
+            client, tools, openapi_url=openapi_url, incomplete_reason=incomplete_reason
+        )
+        oauth_outcome = check_oauth_resource_server(oauth, timeout=timeout, probe_deadline=probe_deadline)
         rate_outcome = (
             CheckOutcome("rate-limiting", STATUS_NOT_EVALUATED, reason)
             if discovery_status == "unavailable"
@@ -105,7 +116,8 @@ def probe_all(
             schema_outcome,
             annotation_outcome,
             rate_outcome,
-            check_openapi_conformance(client, tools, openapi_url=openapi_url, incomplete_reason=incomplete_reason),
+            openapi_outcome,
+            oauth_outcome,
         ]
 
 
@@ -116,6 +128,9 @@ def main(argv: list[str] | None = None) -> int:
         "--reports-dir", type=Path, required=True, help="Directory to write <check>-check.json files into"
     )
     parser.add_argument("--timeout", type=float, default=30.0, help="Per-request HTTP timeout in seconds")
+    parser.add_argument("--oauth-resource-url")
+    parser.add_argument("--oauth-expected-issuer")
+    parser.add_argument("--oauth-metadata-origin")
     parser.add_argument(
         "--openapi-url",
         default=None,
@@ -127,7 +142,17 @@ def main(argv: list[str] | None = None) -> int:
     start = time.monotonic()
     deadline = os.environ.get("MCP_PROBE_DEADLINE")
     probe_deadline = start + float(deadline) - time.time() if deadline else None
-    outcomes = probe_all(args.server_url, timeout=args.timeout, openapi_url=args.openapi_url, probe_deadline=probe_deadline)
+    outcomes = probe_all(
+        args.server_url,
+        timeout=args.timeout,
+        openapi_url=args.openapi_url,
+        probe_deadline=probe_deadline,
+        oauth=OAuthProbeConfig(
+            resource_url=args.oauth_resource_url,
+            expected_issuer=args.oauth_expected_issuer,
+            metadata_origin=args.oauth_metadata_origin,
+        ),
+    )
     for outcome in outcomes:
         write_check_result(args.reports_dir, outcome)
     logger.info("Conformance probe complete: %d checks in %.1fs", len(outcomes), time.monotonic() - start)
