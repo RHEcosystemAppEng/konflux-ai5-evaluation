@@ -52,6 +52,6 @@ This task does not read Secrets.
   - name: component-name
     value: $(tasks.parse-snapshot.results.component-name)
   workspaces:
-  - name: source
+  - name: reports
     workspace: shared-workspace
 ```
