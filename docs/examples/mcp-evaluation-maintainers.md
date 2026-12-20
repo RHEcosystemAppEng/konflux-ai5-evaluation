@@ -468,27 +468,38 @@ For each MCP server:
    type: kubernetes.io/service-account-token
    EOF
 
-   # Wait until the token is filled in
-   until TOKEN=$(oc get secret ${SA}-token -n mcp-eval \
-     -o jsonpath='{.data.token}' | base64 -d) && [ -n "$TOKEN" ]; do sleep 1; done
+   # Wait up to 60 seconds for the token to be filled in
+   for _ in $(seq 60); do
+     TOKEN=$(oc get secret ${SA}-token -n mcp-eval \
+       -o jsonpath='{.data.token}' | base64 -d)
+     [ -n "$TOKEN" ] && break
+     sleep 1
+   done
+   if [ -n "$TOKEN" ]; then
+     # Save the cluster CA certificate
+     oc get secret ${SA}-token -n mcp-eval \
+       -o jsonpath='{.data.ca\.crt}' | base64 -d > ca.crt
 
-   # Save the cluster CA certificate
-   oc get secret ${SA}-token -n mcp-eval \
-     -o jsonpath='{.data.ca\.crt}' | base64 -d > ca.crt
-
-   oc config --kubeconfig="$KC" set-cluster "$CLUSTER_NAME" --server="$API_URL" \
-     --certificate-authority=ca.crt --embed-certs=true
-   oc config --kubeconfig="$KC" set-credentials "$SA" --token="$TOKEN"
-   oc config --kubeconfig="$KC" set-context "$CLUSTER_NAME" --cluster="$CLUSTER_NAME" \
-     --user="$SA" --namespace=default
-   oc config --kubeconfig="$KC" use-context "$CLUSTER_NAME"
-
-   oc --kubeconfig="$KC" auth can-i create namespaces   # must print "yes"
+     oc config --kubeconfig="$KC" set-cluster "$CLUSTER_NAME" --server="$API_URL" \
+       --certificate-authority=ca.crt --embed-certs=true
+     oc config --kubeconfig="$KC" set-credentials "$SA" --token="$TOKEN"
+     oc config --kubeconfig="$KC" set-context "$CLUSTER_NAME" --cluster="$CLUSTER_NAME" \
+       --user="$SA" --namespace=default
+     oc config --kubeconfig="$KC" use-context "$CLUSTER_NAME"
+   else
+     echo "ERROR: token not generated for ${SA}" >&2
+   fi
    ```
 
    The snippet creates two files in your current directory: `ca.crt` and
    `mcp-eval-<mcp-server-name>.kubeconfig`. The CA is embedded in the
    kubeconfig, so you can delete `ca.crt`.
+
+   Optionally, check that the kubeconfig works:
+
+   ```bash
+   oc --kubeconfig="$KC" auth can-i create namespaces   # must print "yes"
+   ```
 
 2. **Hand the kubeconfig to the MCP server owners.** They store it as the Secret
    `mcp-eval-<mcp-server-name>-kubeconfig` in their Konflux tenant namespace, as
