@@ -8,4 +8,5 @@ CONFORMANCE_EVAL_CHECKS: tuple[str, ...] = (
     "rate-limiting",
     "openapi-conformance",
     "oauth-resource-server",
+    "tool-annotations-accurate-and-gateable",
 )

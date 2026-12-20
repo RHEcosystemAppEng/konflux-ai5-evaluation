@@ -1,8 +1,7 @@
 # Tests the conformance eval task by deploying a simple HTTP server and
-# verifying the probe Job runs. The probes will likely report not_evaluated
-# since it's not a real MCP server, but this tests Job creation, execution,
-# result collection, and summary generation. All checks run and results are
-# logged; the task always completes and creates a summary.
+# verifying Job creation, execution, and report collection. The test supplies
+# the required Scorecard inputs and uses a plain HTTP mock to exercise the
+# unavailable-evidence path for the OAuth and tool policy probes.
 apiVersion: tekton.dev/v1
 kind: Pipeline
 metadata:
@@ -152,6 +151,13 @@ spec:
               kubectl wait --for=condition=available --timeout=60s deployment/mock-mcp-server -n "${NAMESPACE}"
               echo "Mock server ready"
 
+              kubectl create secret generic mock-tool-check -n "${NAMESPACE}" \
+                --from-file=cases.yaml=/dev/stdin <<'EOF'
+              inventory_as: anonymous
+              identities: {anonymous: null}
+              tools: {}
+              EOF
+
     - name: run-mcp-conformance-eval
       runAfter:
         - deploy-mock-server
@@ -168,6 +174,14 @@ spec:
           value: "10"
         - name: job-timeout
           value: "120"
+        - name: oauth-resource-url
+          value: "https://mock-mcp-server:8080/mcp"
+        - name: oauth-expected-issuer
+          value: "https://issuer.example.test"
+        - name: tool-check-secret
+          value: mock-tool-check
+        - name: secrets-namespace
+          value: $(tasks.create-test-namespace.results.namespace-name)
       workspaces:
         - name: reports
           workspace: tests-workspace

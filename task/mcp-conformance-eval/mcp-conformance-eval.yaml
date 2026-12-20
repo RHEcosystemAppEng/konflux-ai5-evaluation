@@ -56,16 +56,17 @@ spec:
         servers may mount the endpoint at a different path.
     - name: oauth-resource-url
       type: string
-      default: ""
-      description: Canonical HTTPS MCP endpoint for the OAuth challenge and metadata check.
+      description: Canonical HTTPS MCP endpoint for the OAuth and tool annotation policy checks.
     - name: oauth-expected-issuer
       type: string
-      default: ""
       description: Non-default issuer configured on the OAuth test deployment.
-    - name: oauth-metadata-origin
+    - name: tool-check-secret
       type: string
-      default: ""
-      description: Additional trusted HTTPS origin for metadata hosted separately from MCP.
+      description: Component-specific Secret with the cases.yaml tool check fixture.
+    - name: secrets-namespace
+      type: string
+      default: "mcp-eval-secrets"
+      description: Namespace on the target cluster containing the tool check fixture Secret.
     - name: pipeline-run-id
       type: string
       default: ""
@@ -118,13 +119,22 @@ spec:
           value: $(params.oauth-resource-url)
         - name: OAUTH_EXPECTED_ISSUER_PARAM
           value: $(params.oauth-expected-issuer)
-        - name: OAUTH_METADATA_ORIGIN_PARAM
-          value: $(params.oauth-metadata-origin)
+        - name: TOOL_CHECK_SECRET
+          value: $(params.tool-check-secret)
         - name: JOB_TEMPLATE
           value: $(params.job-template)
       script: |
         #!/usr/bin/env bash
         set -euo pipefail
+
+        if [[ -z "$OAUTH_RESOURCE_URL_PARAM" || -z "$OAUTH_EXPECTED_ISSUER_PARAM" || -z "$TOOL_CHECK_SECRET" ]]; then
+          echo "ERROR: oauth-resource-url, oauth-expected-issuer, and tool-check-secret must be set." >&2
+          exit 1
+        fi
+        if [[ ! "$TOOL_CHECK_SECRET" =~ ^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$ ]]; then
+          echo "ERROR: tool-check-secret must be a Kubernetes Secret name." >&2
+          exit 1
+        fi
 
         # Derive Python module name from task name and export for envsubst
         export TASK_MODULE="${TASK_NAME//-/_}"
@@ -144,12 +154,11 @@ spec:
         }
         OAUTH_RESOURCE_URL=$(quote_job_arg "$OAUTH_RESOURCE_URL_PARAM")
         OAUTH_EXPECTED_ISSUER=$(quote_job_arg "$OAUTH_EXPECTED_ISSUER_PARAM")
-        OAUTH_METADATA_ORIGIN=$(quote_job_arg "$OAUTH_METADATA_ORIGIN_PARAM")
-        export OAUTH_RESOURCE_URL OAUTH_EXPECTED_ISSUER OAUTH_METADATA_ORIGIN
+        export OAUTH_RESOURCE_URL OAUTH_EXPECTED_ISSUER
 
         # shellcheck disable=SC2016  # envsubst variable spec is intentionally single-quoted
         envsubst \
-          '${JOB_NAME} ${NAMESPACE} ${JOB_TIMEOUT} ${IMAGE} ${SERVER_URL} ${TIMEOUT} ${OPENAPI_URL} ${TASK_MODULE} ${OAUTH_RESOURCE_URL} ${OAUTH_EXPECTED_ISSUER} ${OAUTH_METADATA_ORIGIN}' \
+          '${JOB_NAME} ${NAMESPACE} ${JOB_TIMEOUT} ${IMAGE} ${SERVER_URL} ${TIMEOUT} ${OPENAPI_URL} ${TASK_MODULE} ${OAUTH_RESOURCE_URL} ${OAUTH_EXPECTED_ISSUER} ${TOOL_CHECK_SECRET}' \
           < "$JOB_TEMPLATE" \
           > "$(workspaces.reports.path)/conformance-eval-job.yaml"
 
@@ -166,9 +175,31 @@ spec:
           value: $(params.namespace-name)
         - name: JOB_TIMEOUT
           value: $(params.job-timeout)
+        - name: TOOL_CHECK_SECRET
+          value: $(params.tool-check-secret)
+        - name: SECRETS_NAMESPACE
+          value: $(params.secrets-namespace)
       script: |
         #!/usr/bin/env bash
         set -euo pipefail
+
+        if ! CASES=$(oc get secret "$TOOL_CHECK_SECRET" -n "$SECRETS_NAMESPACE" -o 'jsonpath={.data.cases\.yaml}'); then
+          echo "ERROR: Could not read required tool check Secret '$TOOL_CHECK_SECRET' in '$SECRETS_NAMESPACE'." >&2
+          exit 1
+        elif [ -z "$CASES" ]; then
+          echo "ERROR: Tool check Secret '$TOOL_CHECK_SECRET' in '$SECRETS_NAMESPACE' has no nonempty cases.yaml key." >&2
+          exit 1
+        elif ! (
+          printf '%s' "$CASES" \
+            | base64 -d \
+            | oc create secret generic "$TOOL_CHECK_SECRET" -n "$NAMESPACE" \
+                --from-file=cases.yaml=/dev/stdin --dry-run=client -o yaml \
+            | oc apply --server-side -n "$NAMESPACE" -f -
+        ) >/dev/null 2>&1; then
+          echo "ERROR: Could not copy cases.yaml from Secret '$TOOL_CHECK_SECRET' in '$SECRETS_NAMESPACE' to '$NAMESPACE'." >&2
+          exit 1
+        fi
+        unset CASES
 
         # Include pod startup in the probe budget and leave time to emit reports.
         REPORT_RESERVE=10
@@ -177,7 +208,7 @@ spec:
         fi
         PROBE_DEADLINE=$(( $(date +%s) + JOB_TIMEOUT - REPORT_RESERVE ))
         JOB_NAME=$(oc set env --local -f "$(workspaces.reports.path)/conformance-eval-job.yaml" \
-          "MCP_PROBE_DEADLINE=$PROBE_DEADLINE" -o yaml | \
+          "MCP_PROBE_DEADLINE=$PROBE_DEADLINE" MCP_TOOL_CHECK_STAGED=true -o yaml | \
           oc apply -f - --namespace="$NAMESPACE" -o jsonpath='{.metadata.name}')
         echo "Applied Job $JOB_NAME"
 

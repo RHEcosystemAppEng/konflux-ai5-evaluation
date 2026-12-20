@@ -299,12 +299,13 @@ spec:
           if [ -n "${EGRESS_RULES[$GROUP]}" ]; then
             RULES=$(printf 'egress:\n%s' "${EGRESS_RULES[$GROUP]}")
           fi
+          GROUP_NAME="${GROUP,,}"
           cat <<EOF >> /tmp/network-policies/policies.yaml
         ---
         apiVersion: networking.k8s.io/v1
         kind: NetworkPolicy
         metadata:
-          name: mcp-eval-${GROUP,,}-egress
+          name: mcp-eval-${GROUP_NAME//_/-}-egress
         spec:
           podSelector:
             matchLabels:

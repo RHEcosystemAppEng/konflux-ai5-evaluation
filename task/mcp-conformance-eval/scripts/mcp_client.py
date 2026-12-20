@@ -65,6 +65,8 @@ class RpcResponse:
 
 def tools_list_error(response: RpcResponse) -> str | None:
     """Describe an unusable tools/list response. An empty tools array is valid."""
+    if response.status_code != 200:
+        return f"tools/list returned HTTP {response.status_code}, expected 200"
     message = response.message
     if not isinstance(message, dict):
         return "tools/list did not return a JSON-RPC object"
@@ -141,6 +143,7 @@ class MCPClient:
         timeout: float = 30.0,
         protocol_version: str = DEFAULT_PROTOCOL_VERSION,
         probe_deadline: float | None = None,
+        access_token: str | None = None,
     ) -> None:
         self.endpoint_url = endpoint_url
         self.timeout = timeout
@@ -148,6 +151,7 @@ class MCPClient:
         self.protocol_version = protocol_version
         self.negotiated_version: str | None = None
         self.session_id: str | None = None
+        self._access_token = access_token
         self._client = httpx.Client(timeout=timeout)
 
     # -- context management -------------------------------------------------
@@ -195,6 +199,8 @@ class MCPClient:
         Raises :class:`MCPConnectionError` on connection errors or timeouts.
         """
         headers = {"Accept": ACCEPT_HEADER, "Content-Type": "application/json"}
+        if self._access_token is not None:
+            headers["Authorization"] = f"Bearer {self._access_token}"
         if include_version:
             headers["MCP-Protocol-Version"] = self.negotiated_version or self.protocol_version
         if include_session and self.session_id:
@@ -290,6 +296,16 @@ class MCPClient:
     def list_tools(self, *, request_id: Any = 2, cursor: str | None = None) -> RpcResponse:
         params: dict[str, Any] = {"cursor": cursor} if cursor else {}
         return self.post({"jsonrpc": "2.0", "id": request_id, "method": "tools/list", "params": params})
+
+    def call_tool(self, name: str, arguments: dict[str, Any], *, request_id: int) -> RpcResponse:
+        return self.post(
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "method": "tools/call",
+                "params": {"name": name, "arguments": arguments},
+            }
+        )
 
     def list_all_tools(
         self, *, max_pages: int = 50
