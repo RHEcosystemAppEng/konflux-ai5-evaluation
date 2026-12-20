@@ -89,7 +89,7 @@ a Trusted Artifact.
     - name: name
       value: deploy-mcp
     - name: bundle
-      value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/deploy-mcp:0.1.0@sha256:280465d8a908a0e04c94a573d05e08e8dbe636db0af6a9293c3b1e3910422a3e"
+      value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/deploy-mcp:0.1.0@sha256:1dceb6831c36b3fad6914d98dd0e0eac4ffc1d279fd8c5e6107df2cdea905e04"
     - name: kind
       value: task
   params:

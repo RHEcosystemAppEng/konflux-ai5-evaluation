@@ -24,14 +24,15 @@ See [What is evaluated](#what-is-evaluated) for what each evaluation checks.
 1. [What is evaluated](#what-is-evaluated)
 2. [Prerequisites](#prerequisites)
 3. [Evaluation tasks and flow](#evaluation-tasks-and-flow)
-4. [Integration](#integration)
+4. [Network access](#network-access)
+5. [Integration](#integration)
    - [Shared workspaces](#shared-workspaces)
    - [Shared tasks](#shared-tasks)
    - [Pull-request pipeline](#pull-request-pipeline)
    - [Push pipeline](#push-pipeline)
-5. [Results](#results)
-6. [Task parameter reference](#task-parameter-reference)
-7. [Support](#support)
+6. [Results](#results)
+7. [Task parameter reference](#task-parameter-reference)
+8. [Support](#support)
 
 ## What is evaluated
 
@@ -86,6 +87,15 @@ The image ref is passed as a bare digest (`sha256:…`), without the `@`, so
 your chart must add the `@` when it builds the image name, for example
 `{{ .Values.image.repository }}@{{ .Values.image.ref }}`.
 
+The evaluation namespace is network-isolated (see [Network access](#network-access)),
+so `deploy-mcp` rejects charts that:
+
+- enable `hostNetwork`,
+- define NetworkPolicies, ClusterRoles or ClusterRoleBindings,
+- set the reserved `abevalflow/role` label.
+
+Helm hooks and CRD installation are disabled for the same reason.
+
 ### 3. Secrets in your Konflux tenant namespace
 
 | Secret | Key(s) | Provided by | Purpose |
@@ -93,6 +103,7 @@ your chart must add the `@` when it builds the image name, for example
 | `mcp-eval-<mcp-server-name>-kubeconfig` | `kubeconfig` | [Test cluster maintainers](#support) | Credentials to access the test cluster. Specific to your MCP server: it can only create and manage namespaces for that server, so each server needs its own |
 | `image-pull-secret` | `.dockerconfigjson` | You | Registry credentials to pull your MCP server image on the test cluster |
 | `git-secret` | `password` (Git API token) | You | Git API token with read-only access to your repository's PRs/MRs, to read their labels |
+| `mcp-endpoints` | `backend-endpoints`, `openapi-endpoints` (both optional) | You | External addresses your MCP server may reach during the evaluation. Without them the evaluation namespace has no external access. See [Network access](#network-access) |
 
 Token permissions for `git-secret` (read-only is enough, the token never writes):
 
@@ -117,6 +128,12 @@ oc create secret generic image-pull-secret \
 oc create secret generic git-secret \
   --namespace=<your-tenant-namespace> \
   --from-literal=password=<git-api-token>
+
+# Only if your MCP server calls external services (see Network access)
+oc create secret generic mcp-endpoints \
+  --namespace=<your-tenant-namespace> \
+  --from-literal=backend-endpoints='<ip>:<port>[,<ip>:<port>]' \
+  --from-literal=openapi-endpoints='<ip>:<port>[,<ip>:<port>]'
 ```
 
 If your MCP server needs extra runtime credentials (for example backend API
@@ -205,6 +222,31 @@ Tasks in the same step run in parallel.
 | 5 | `generate-compass-facts` |
 | 6 | `publish-to-compass`, `publish-to-oci` |
 | finally | `teardown-namespace` (runs even if the pipeline failed) |
+
+## Network access
+
+Each evaluation runs in an isolated namespace. Your MCP server can make
+outgoing connections only to DNS and to the backends you declare, and only the
+evaluation tasks can connect to it. Declare what your server needs in the
+optional `mcp-endpoints` Secret in your tenant namespace:
+
+| Key | Declare it when | Example |
+|-----|-----------------|---------|
+| `backend-endpoints` | Your MCP server calls a backend outside the cluster. | `192.0.2.10:443` |
+| `openapi-endpoints` | Your OpenAPI spec is hosted outside the MCP server's own Service. A spec served by the MCP Service needs no entry. | `192.0.2.20:443` |
+
+Both keys hold comma-separated, literal `IPv4:port` pairs (TCP), for example
+`192.0.2.10:443,192.0.2.11:8443`. Resolve hostnames yourself, using the target
+cluster's DNS, before the run. The address and port must be the final
+destination (after any Kubernetes Service translation) and must stay valid for
+the whole run. A missing or empty key adds no external access. The MCP server
+can keep using hostnames in its configuration, since DNS is allowed.
+
+**WARNING:** Point the backends at test or dummy endpoints, never production (see the
+[warning above](#4-repository-label-only-if-you-want-behavioral-evaluation)).
+
+If a tool call fails to reach its backend during evaluation, check that the
+address is listed in `backend-endpoints` and still current.
 
 ## Integration
 

@@ -82,7 +82,7 @@ EOF
 
 # Allow the test pipeline to create its backend listener in the test namespace.
 kubectl create rolebinding network-fixture-access \
-  --clusterrole=mcp-eval-ephemeral-access \
+  --clusterrole=mcp-eval-ephemeral-access-cr \
   --serviceaccount="${TEST_NS}:appstudio-pipeline" -n "$TEST_NS" \
   --dry-run=client -o yaml | kubectl apply -f -
 

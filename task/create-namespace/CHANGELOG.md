@@ -16,4 +16,13 @@
 - Binds the `mcp-eval-ephemeral-access-cr` ClusterRole in the namespace to the
   ServiceAccount `mcp-eval-<component-name>-sa` in `mcp-eval`. The
   ServiceAccount name and namespace are configurable.
-- Enforce default-deny ingress/egress with separate DNS, sandbox backend, evaluator-to-MCP, LLM, Compass, and external OpenAPI allow rules. Validate IPv4:port inputs. Ingress permits only same-namespace evaluator pods on the configured MCP port.
+- Installs default-deny ingress and egress NetworkPolicies in the namespace,
+  then allows only the traffic the evaluation needs:
+  - DNS to the cluster resolver (`dns-namespace`, `dns-port`).
+  - Sandbox backend and external OpenAPI endpoints, declared by the MCP owner
+    in the `mcp-endpoints` Secret.
+  - LLM and Compass endpoints, declared by the target cluster maintainers in
+    the `mcp-eval-llm-agent`, `mcp-eval-llm-judge` and `mcp-eval-compass`
+    Secrets.
+  - Evaluator Jobs (conformance, behavioral) to the MCP pod on `service-port`.
+    Only same-namespace evaluator pods can connect to it.

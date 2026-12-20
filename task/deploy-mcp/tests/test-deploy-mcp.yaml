@@ -72,8 +72,10 @@ spec:
       taskRef:
         name: create-namespace
       params:
-        - name: pipeline-run-id
-          value: "deploy-test-$(context.pipelineRun.uid)"
+        - name: component-name
+          value: "deploy-test"
+        - name: pipeline-run-uid
+          value: "$(context.pipelineRun.uid)"
         - name: pipeline-sa-name
           value: "appstudio-pipeline"
         - name: pipeline-sa-namespace

@@ -19,7 +19,7 @@ provide a kubeconfig for it. Store the kubeconfig as the Secret
 and mount it as the `target-kubeconfig` workspace.
 
 Target cluster maintainers install the
-[host-network admission policy](../../docs/examples/mcp-eval-host-network-policy.yaml)
+[host-network admission policy](../../docs/examples/mcp-evaluation-maintainers.md#6-network-isolation)
 once per target cluster. It denies host networking for Pods in namespaces
 labeled `abevalflow/type=mcp-eval`.
 
@@ -33,7 +33,7 @@ labeled `abevalflow/type=mcp-eval`.
 | llm-agent-secret | Maintainer's LLM agent Secret on the target cluster. Empty skips the lookup. | `mcp-eval-llm-agent` | false |
 | llm-judge-secret | Maintainer's LLM judge Secret on the target cluster. Empty skips the lookup. | `mcp-eval-llm-judge` | false |
 | compass-secret | Maintainer's Compass Secret on the target cluster. Empty skips the lookup. | `mcp-eval-compass` | false |
-| secrets-namespace | Namespace containing the maintainer Secrets on the target cluster | `default` | false |
+| secrets-namespace | Namespace containing the maintainer Secrets on the target cluster | `mcp-eval-secrets` | false |
 | service-port | MCP pod port allowed from evaluator Jobs; match deploy-mcp | `8080` | false |
 | dns-namespace | Namespace of the cluster DNS resolver | `openshift-dns` | false |
 | dns-port | UDP/TCP DNS endpoint port, after Service translation | `5353` | false |
@@ -79,7 +79,7 @@ DNS is allowed separately over UDP and TCP.
 | Pods | Allowed outgoing traffic beyond DNS |
 |---|---|
 | MCP/chart pods | Declared sandbox backends only |
-| Conformance Job pods | MCP port, declared Compass and external OpenAPI endpoints |
+| Conformance Job pods | MCP port and declared external OpenAPI endpoints |
 | Behavioral Job pods | MCP port and declared LLM endpoints |
 | Publisher Job pods | Declared Compass endpoints only |
 
@@ -111,7 +111,7 @@ the digest pins in the usage examples.
     - name: name
       value: create-namespace
     - name: bundle
-      value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/create-namespace:0.1.0@sha256:e13fe13e07c8cef435949f929de28478848ad2a9bae4c8ad77e527142625fc9e"
+      value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/create-namespace:0.1.0@sha256:90fc1b01099a02d0b1c0ca01b92bbd9b1261cca5c8a8312c16694c3dda977a66"
     - name: kind
       value: task
   params:
@@ -119,16 +119,7 @@ the digest pins in the usage examples.
     value: $(tasks.parse-snapshot.results.component-name)
   - name: pipeline-run-uid
     value: $(context.pipelineRun.uid)
-  - name: mcp-endpoints
-    value: mcp-endpoints
-  - name: service-port
-    value: $(params.SERVICE_PORT)
   workspaces:
   - name: target-kubeconfig
     workspace: target-kubeconfig
 ```
-
-When adopting this Task version, replace the consumer Pipeline's
-`backend-endpoints` Task parameter with the `mcp-endpoints` reference above.
-
-Namespace teardown removes all policies with the namespace.

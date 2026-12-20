@@ -290,7 +290,7 @@ spec:
                   "behavioral": [(mcp, 8080, True), (backend, 8081, True),
                                  (backend, 8085, True), (backend, 8084, False),
                                  (backend, 8080, False), (backend, 8082, False), (mcp, 8081, False)],
-                  "conformance": [(mcp, 8080, True), (backend, 8082, True), (backend, 8083, True),
+                  "conformance": [(mcp, 8080, True), (backend, 8083, True), (backend, 8082, False),
                                   (backend, 8081, False), (backend, 8084, False), (backend, 8085, False)],
                   "publisher": [(backend, 8082, True), (mcp, 8080, False), (backend, 8081, False)],
                   "outsider": [(mcp, 8080, False), (backend, 8080, False)],

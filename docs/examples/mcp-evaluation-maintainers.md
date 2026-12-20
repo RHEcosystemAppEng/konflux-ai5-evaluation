@@ -72,6 +72,10 @@ flowchart LR
   change and delete only namespaces labeled with it, and bind the access role,
   to itself, only inside them. One server cannot read or change another server's
   runs.
+- Each run namespace is network-isolated: `create-namespace` installs default-deny
+  ingress and egress NetworkPolicies, then opens only DNS, the declared
+  endpoints and the evaluator-to-MCP path. Host networking is denied by an
+  admission policy. See [Network isolation](#6-network-isolation).
 - LLM and Compass credentials are stored only on the target cluster. The
   tasks copy them from `mcp-eval-secrets` into the per-run namespace at run time. All
   servers can read the shared Secrets; the copies in a run namespace are
@@ -158,10 +162,13 @@ every server, and they reject any other ServiceAccount in `mcp-eval`, such as
 `default`. They need Kubernetes 1.30+ or OpenShift 4.17+.
 
 The first policy lets a ServiceAccount create a namespace only if its name starts
-with `mcp-eval-` and it carries the label `abevalflow/server=<server>`. It lets
-the ServiceAccount change or delete a namespace only if that label already names
-it, and never lets it change the label. The label is trustworthy because this
-policy sets it at creation and the ServiceAccount cannot edit it afterwards.
+with `mcp-eval-` and it carries the labels `abevalflow/server=<server>` and
+`abevalflow/type=mcp-eval`. The second label is what the
+[host-network policy](#6-network-isolation) selects on, so it cannot be left out. It
+lets the ServiceAccount change or delete a namespace only if the server label
+already names it, and never lets it change the labels. The labels are
+trustworthy because this policy requires them at creation and the ServiceAccount
+cannot edit them afterwards.
 
 ```yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -203,6 +210,11 @@ spec:
     message: "only ServiceAccounts named mcp-eval-<server>-sa may manage evaluation namespaces"
   - expression: request.operation == "DELETE" || variables.newOwner == variables.server
     message: "a server ServiceAccount must label its namespaces abevalflow/server=<server>"
+  - expression: >-
+      request.operation == "DELETE" ||
+      (has(object.metadata.labels) && "abevalflow/type" in object.metadata.labels &&
+       object.metadata.labels["abevalflow/type"] == "mcp-eval")
+    message: "a server ServiceAccount must label its namespaces abevalflow/type=mcp-eval"
   - expression: request.operation == "CREATE" || variables.oldOwner == variables.server
     message: "a server ServiceAccount may only change or delete namespaces it owns"
   - expression: >-
@@ -379,10 +391,16 @@ subjects:
 
 | Secret | Keys | Required | Used by |
 |--------|------|----------|---------|
-| `mcp-eval-llm-agent` | `openai-api-key`, `openai-base-url`, `anthropic-api-key`, `anthropic-base-url`, `model-name` | For behavioral eval | LLM that runs the evaluation scenarios (fill only the active provider) |
-| `mcp-eval-llm-judge` | `openai-api-key`, `openai-base-url`, `anthropic-api-key`, `anthropic-base-url`, `model-name` | For behavioral eval | LLM that judges the scenario results. Currently only `model-name` is used; the API keys and base URLs are inherited from the agent Secret |
-| `mcp-eval-compass` | `api-key`, `compass-url` | For Compass publishing | Compass access for publishing results |
+| `mcp-eval-llm-agent` | `openai-api-key`, `openai-base-url`, `anthropic-api-key`, `anthropic-base-url`, `model-name`, `egress-endpoints` | For behavioral eval | LLM that runs the evaluation scenarios (fill only the active provider) |
+| `mcp-eval-llm-judge` | `openai-api-key`, `openai-base-url`, `anthropic-api-key`, `anthropic-base-url`, `model-name`, `egress-endpoints` | For behavioral eval | LLM that judges the scenario results. Currently only `model-name` is used; the API keys and base URLs are inherited from the agent Secret |
+| `mcp-eval-compass` | `api-key`, `compass-url`, `egress-endpoints` | For Compass publishing | Compass access for publishing results |
 | `mcp-eval-ca` | `ca.crt` | Optional | Private CA for internal endpoints; otherwise system CAs are used |
+
+The `egress-endpoints` key lists the addresses the evaluation Jobs may reach
+for that Secret's service, as comma-separated literal `IPv4:port` pairs (TCP),
+for example `192.0.2.10:443,192.0.2.11:8443`. See
+[Network isolation](#6-network-isolation) for the rules. Leave it empty to allow
+no external access.
 
 #### Example: create the Secrets
 
@@ -392,21 +410,66 @@ oc create secret generic mcp-eval-llm-agent --namespace=mcp-eval-secrets \
   --from-literal=openai-base-url='<openai-compatible-endpoint>/v1' \
   --from-literal=anthropic-api-key='' \
   --from-literal=anthropic-base-url='' \
-  --from-literal=model-name='openai:<model>'
+  --from-literal=model-name='openai:<model>' \
+  --from-literal=egress-endpoints='<llm-ip>:<port>'
 
 oc create secret generic mcp-eval-llm-judge --namespace=mcp-eval-secrets \
   --from-literal=openai-api-key='<api-key>' \
   --from-literal=openai-base-url='<openai-compatible-endpoint>/v1' \
   --from-literal=anthropic-api-key='' \
   --from-literal=anthropic-base-url='' \
-  --from-literal=model-name='openai:<judge-model>'
+  --from-literal=model-name='openai:<judge-model>' \
+  --from-literal=egress-endpoints=''
 
 oc create secret generic mcp-eval-compass --namespace=mcp-eval-secrets \
   --from-literal=api-key='<compass-api-key>' \
-  --from-literal=compass-url='<compass-soundcheck-url>'
+  --from-literal=compass-url='<compass-soundcheck-url>' \
+  --from-literal=egress-endpoints='<compass-ip>:<port>'
 
 oc create secret generic mcp-eval-ca --namespace=mcp-eval-secrets \
   --from-file=ca.crt=<path-to-ca-certificate>
+```
+
+### 6. Network isolation
+
+`create-namespace` installs default-deny NetworkPolicies in every run namespace
+and opens only the endpoints listed in the `egress-endpoints` key of the
+[Secrets](#5-secrets). Before the first run:
+
+- Use a CNI that enforces NetworkPolicy. Otherwise the policies are ignored.
+- Install this admission policy once. NetworkPolicies do not apply to pods on
+  the host network, so it rejects them in run namespaces (labeled
+  `abevalflow/type=mcp-eval`):
+
+```yaml
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: mcp-eval-deny-host-network
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: [""]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["pods"]
+        scope: Namespaced
+  validations:
+    - expression: "!has(object.spec.hostNetwork) || !object.spec.hostNetwork"
+      message: Host networking is forbidden in MCP evaluation namespaces.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: mcp-eval-deny-host-network
+spec:
+  policyName: mcp-eval-deny-host-network
+  validationActions: [Deny]
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        abevalflow/type: mcp-eval
 ```
 
 ## Onboarding an MCP server

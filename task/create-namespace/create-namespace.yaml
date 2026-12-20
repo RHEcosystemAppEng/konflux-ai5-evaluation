@@ -58,7 +58,7 @@ spec:
       description: Target-cluster Compass Secret with an egress-endpoints key; empty skips the lookup.
     - name: secrets-namespace
       type: string
-      default: "default"
+      default: "mcp-eval-secrets"
       description: Namespace of the LLM and Compass Secrets on the target cluster.
     - name: service-port
       type: string
@@ -280,7 +280,7 @@ spec:
           case "$GROUP" in
             BACKEND) SELECTOR='operator: In, values: [mcp]' ;;
             LLM) SELECTOR='operator: In, values: [behavioral]' ;;
-            COMPASS) SELECTOR='operator: In, values: [conformance, publisher]' ;;
+            COMPASS) SELECTOR='operator: In, values: [publisher]' ;;
             OPENAPI) SELECTOR='operator: In, values: [conformance]' ;;
           esac
           RULES="egress: []"
