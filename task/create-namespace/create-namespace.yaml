@@ -332,7 +332,7 @@ spec:
           labels:
             app.kubernetes.io/part-of: abevalflow
             abevalflow/type: mcp-eval
-            abevalflow/server: $COMPONENT_NAME
+            abevalflow/server: "$COMPONENT_NAME"
             abevalflow/run-uid: "$RUN_UID"
         EOF
         )

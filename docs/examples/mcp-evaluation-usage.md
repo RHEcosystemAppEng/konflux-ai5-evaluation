@@ -596,6 +596,7 @@ defaults in the table apply.
 
 | Task | Parameter | Default | Purpose |
 |------|-----------|---------|---------|
+| `create-namespace` | `service-port` | `8080` | Port the evaluation Jobs may use to reach your server. Set the same value as `service-port` on `deploy-mcp-oci-ta` and the evaluation tasks |
 | `deploy-mcp-oci-ta` | `helm-chart-path` | `chart` | Chart directory |
 | | `values-test-path` | `values-test.yaml` | Test values file |
 | | `repo-subdir` | `.` | Subdirectory containing the chart, for monorepos |
