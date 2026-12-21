@@ -38,10 +38,10 @@ bundles by digest. Editing a Task on `main` leaves those pins unchanged.
 
 | Task and mode | Selected inputs | Results |
 |---|---|---|
-| [0.3.0 pin](https://github.com/RHEcosystemAppEng/konflux-ai5-evaluation/blob/8a8d5ac9df34a006004189dea3158cd9a9a73559/task/check-pr-label/check-pr-label.yaml) or [0.4.1 plugin mode](../../task/check-pr-label/README.md#plugin-evaluation-tiers) | `tiers`, `source-url`, `current-sha`, `target-branch`, `label-name` | `tiers` and `should-evaluate` |
-| [0.4.1 generic mode](../../task/check-pr-label/README.md#generic-label-check) | `git-url`, `target-label` and a PR number or revision | `has-label` |
+| [0.3.0 pin](https://github.com/RHEcosystemAppEng/konflux-ai5-evaluation/blob/8a8d5ac9df34a006004189dea3158cd9a9a73559/task/check-pr-label/check-pr-label.yaml) or [current plugin mode](../../task/check-pr-label/README.md#plugin-evaluation-tiers) | `tiers`, `source-url`, `current-sha`, `target-branch`, `label-name` | `tiers` and `should-evaluate` |
+| [generic mode](../../task/check-pr-label/README.md#generic-label-check) | `git-url`, `target-label` and a PR number or revision | `has-label` |
 
-In 0.4.1 a nonempty Task `git-url` **or** `target-label` selects the generic
+A nonempty Task `git-url` **or** `target-label` selects the generic
 mode. Each mode writes only its own results. The Pipeline already maps its
 `git-url` to the Task's `source-url` and consumes `tiers`. Keep that mapping.
 Setting `mirror-source` makes the plugin lookup use only that repository.

@@ -54,8 +54,10 @@ after the build succeeds. It reads Quay and leaves the consumer untouched.
 )
 ```
 
-For 0.4.1 expect `has-label`, `should-evaluate` and `tiers` in the definition.
+For 0.4.2 expect `has-label`, `should-evaluate` and `tiers` in the definition.
 [Only one interface runs](../task/check-pr-label/README.md) for a given input set.
+Both verify TLS. Check the namespace's CA bundle before upgrading a generic
+caller that uses an internal Git API.
 
 1. Have the policy owner check the exact tag and digest in the applicable
    `trusted_tasks` entries. A previous tag or an identical version string
@@ -123,7 +125,7 @@ Expect `Pushed: <registry>/<task>:<version>@sha256:…` and the intended Task na
    Use `evaluation-task-bundle`, `label-task-bundle`, `verify-task-bundle` or
    `compass-task-bundle` for the corresponding Task. Keep `prepare-task-bundle`
    independent. An image-only change updates `evaluation-image` or `trial-image`.
-   For generic 0.4.1 callers, check [status filtering](../task/check-pr-label/README.md#generic-label-check).
+   For generic callers, check [status filtering](../task/check-pr-label/README.md#generic-label-check).
 3. [Observe the PR and push](onboarding.md#3-observe-the-first-run). Confirm
    the selected tiers, inventory, `PLUGIN_EVALUATION`, archive receipt,
    `PLUGIN_VERIFICATION` and `COMPASS_CONTEXT`. Review EC feedback for the

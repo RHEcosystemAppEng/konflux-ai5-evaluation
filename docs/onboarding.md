@@ -33,7 +33,7 @@ before onboarding a GitHub source. Keep one PR definition.
 | `aeh-skill-eval` | `PLUGIN_EVALUATION` projects identity, coverage and scores. `skill-reports-ARTIFACT_OUTPUTS` identifies the digest-addressed report. Pass them as `evaluation-summary` and `report-artifact` to the verifier. Detailed per-skill files are retained in the report archive. |
 | Verifier and Compass collector | Look for `PLUGIN_VERIFICATION` and `COMPASS_CONTEXT` in signed build provenance. The collector needs the catalog read credential and trusted CA. The managed verifier reads the aggregation for this image and revision. |
 
-The example pins selector 0.3.0. Version 0.4.1 keeps the plugin inputs and
+The example pins selector 0.3.0. The current Task keeps the plugin inputs and
 outputs and also supports a generic label check. Follow the [selector
 walkthrough](examples/skills-evaluation-usage.md#check-the-selector) and
 [verify the bundle](build-and-update.md#test-a-konflux-selector-bundle)

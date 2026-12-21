@@ -1,8 +1,7 @@
 # check-pr-label
 
-One Task supports both existing Pipeline interfaces. Pin the new
-`check-pr-label` bundle by digest and keep your current Task name, parameters,
-label, and result references.
+One Python step handles two Pipeline interfaces. The Task name, parameters,
+credential defaults and result names are unchanged in 0.4.2.
 
 | Existing inputs | Results |
 |---|---|
@@ -14,6 +13,11 @@ supplied. Plugin Pipelines pass `source-url` and optionally `mirror-source`.
 Each interface writes its own results. The [plugin Pipeline](../../pipelines/plugin-component-build/plugin-component-build.yaml)
 maps its `git-url` to Task `source-url`. Leave the Task's `git-url` and
 `target-label` empty for that path. [Test a Konflux PR bundle](../../docs/build-and-update.md#test-a-konflux-selector-bundle).
+
+**Upgrading to 0.4.2** — Both interfaces verify TLS. Generic checks previously
+skipped verification. If your Git API uses an internal CA, put the PEM chain
+in `ca-bundle.crt` in the namespace's `trusted-ca` ConfigMap, or set
+`ca-bundle-configmap` to another ConfigMap with that key. System CAs remain trusted.
 
 ## Generic label check
 
@@ -48,8 +52,6 @@ credentials, API errors (including authentication failures and direct-lookup
 task without writing a result. Unsupported hosts and invalid status values
 for commit lookup also fail the task.
 
-The task uses the existing Python image and installs no packages at runtime.
-
 Request selection uses explicit `pr-number` first, then the optional
 `CONTEXT_PR_NUMBER` environment variable injected by the calling PipelineRun.
 When both are empty, commit lookup is used and all response pages are read.
@@ -81,9 +83,8 @@ the source task's platform detection.
 
 ## Usage
 
-Set `bundle` to the verified digest-qualified reference for version 0.4.1 to
-use the status behavior described above. Keep the resolver name and your
-existing inputs. [Build and verify the bundle](../../docs/build-and-update.md#3-publish-one-reviewed-task-and-verify-its-digest)
+Set `bundle` to the verified digest-qualified reference for 0.4.2. Keep the
+resolver name and your existing inputs. [Build and verify the bundle](../../docs/build-and-update.md#3-publish-one-reviewed-task-and-verify-its-digest)
 
 ```yaml
 - name: check-pr-label
@@ -149,14 +150,16 @@ For authenticated GitHub lookups, pass a pull request read token via
 
 Callers that omit both repository URLs continue to use the previous
 `source-provider`, `gitlab-project-path`, and `github-repository` settings.
+Only in this legacy mode can a GitLab lookup fall back to a configured GitHub
+repository. It does so after three attempts find no matching merge. An
+unlabeled match or an API failure never triggers fallback.
 
 The Task matches only merged changes for the exact build SHA and target branch.
 GitLab supports merge, squash and fast-forward commit identities, with a short
 retry while a push webhook can precede the MR state update. A GitHub PR must
 target the configured repository. A lookup with no matching change selects
 Tier 1. API and TLS errors, invalid responses, and ambiguous matches fail the
-Task. `ca-bundle-configmap` (default `trusted-ca`) optionally adds trust from
-`ca-bundle.crt`.
+Task.
 
 Results are `tiers` (`1` or `1,2`) and `should-evaluate` (`true` when Tier 2 was
 selected). The pipeline passes the resolved tiers into the evaluator and records
@@ -174,3 +177,18 @@ For a durable rollout, set `label-task-bundle` to the new digest-qualified
 `check-pr-label` bundle in both PipelineRuns. Keep your existing Pipeline
 bundle, selector input names, and `evaluate` label.
 [Bundle rollout](../../docs/build-and-update.md#4-roll-out-and-verify-a-build)
+
+## Test locally
+
+From the catalog root, use yq v4 and Python 3.11 or later. The tests run the
+Task script with simulated API responses and require no credentials.
+
+```sh
+(
+  set -eu
+  script=$(mktemp)
+  trap 'rm -f "$script"' EXIT
+  yq -r '.spec.steps[0].script' task/check-pr-label/check-pr-label.yaml > "$script"
+  CHECK_PR_LABEL_SCRIPT="$script" python3 -m unittest discover -s task/check-pr-label/tests -p test_check_pr_label.py
+)
+```

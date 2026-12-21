@@ -4,6 +4,12 @@
 
 *Nothing yet.*
 
+## 0.4.2
+
+- Run both interfaces in one Python step with shared repository, API and label handling.
+- Preserve generic request selection and exact merge matching for plugin builds, including GitHub and GitLab mirrors.
+- Verify TLS for generic checks too. For an internal CA, supply `ca-bundle.crt` through `ca-bundle-configmap`.
+
 ## 0.4.1
 
 ### Fixed
