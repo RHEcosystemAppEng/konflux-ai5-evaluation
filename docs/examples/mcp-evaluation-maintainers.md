@@ -69,8 +69,8 @@ flowchart LR
   server's ServiceAccount `mcp-eval-<server>-sa` and the namespace label name the
   same component; that match is what the admission policies enforce. A
   ServiceAccount can create namespaces only with its own `<server>` in the label,
-  change and delete only namespaces labeled with it, and bind the access role,
-  to itself, only inside them. One server cannot read or change another server's
+  change and delete only namespaces labeled with it, and create RoleBindings
+  only inside them. One server cannot read or change another server's
   runs.
 - Run namespaces cannot reach the rest of the cluster, and all traffic is
   denied by default; `create-namespace` opens only what the run needs. See
@@ -232,10 +232,11 @@ spec:
   validationActions: [Deny]
 ```
 
-The second policy limits RoleBindings to what `create-namespace` does: bind
-`mcp-eval-ephemeral-access-cr` to the server's own ServiceAccount, inside a
-namespace that server owns. Without it a ServiceAccount could grant itself
-Secret and workload access in `kube-system` or in another server's run
+The second policy limits RoleBindings to namespaces the server owns, and to
+two kinds: `create-namespace` binding `mcp-eval-ephemeral-access-cr` to the
+server's own ServiceAccount, and charts binding their own Role to
+ServiceAccounts in the same namespace. Without it a ServiceAccount could grant
+itself Secret and workload access in `kube-system` or in another server's run
 namespace.
 
 ```yaml
@@ -276,15 +277,19 @@ spec:
       request.namespace.startsWith("mcp-eval-")
     message: "a server ServiceAccount may only create RoleBindings in namespaces it owns"
   - expression: >-
-      object.roleRef.kind == "ClusterRole" &&
-      object.roleRef.name == "mcp-eval-ephemeral-access-cr"
-    message: "a server ServiceAccount may only bind the ClusterRole mcp-eval-ephemeral-access-cr"
-  - expression: >-
-      has(object.subjects) && object.subjects.size() == 1 &&
-      object.subjects[0].kind == "ServiceAccount" &&
-      object.subjects[0].name == variables.saName &&
-      object.subjects[0].namespace == "mcp-eval"
-    message: "a server ServiceAccount may only bind the role to itself"
+      (object.roleRef.kind == "ClusterRole" &&
+        object.roleRef.name == "mcp-eval-ephemeral-access-cr" &&
+        has(object.subjects) && object.subjects.size() == 1 &&
+        object.subjects[0].kind == "ServiceAccount" &&
+        object.subjects[0].name == variables.saName &&
+        object.subjects[0].namespace == "mcp-eval") ||
+      (object.roleRef.kind == "Role" &&
+        has(object.subjects) && object.subjects.size() > 0 &&
+        object.subjects.all(s, s.kind == "ServiceAccount" &&
+          has(s.namespace) && s.namespace == request.namespace))
+    message: >-
+      a server ServiceAccount may only bind mcp-eval-ephemeral-access-cr to
+      itself, or a Role to ServiceAccounts in the same namespace
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -323,6 +328,9 @@ rules:
 - apiGroups: [batch]
   resources: [jobs]
   verbs: [get, list, create, delete]
+- apiGroups: [rbac.authorization.k8s.io]
+  resources: [roles]
+  verbs: [get, create]
 - apiGroups: [networking.k8s.io]
   resources: [networkpolicies]
   verbs: [get, list, create]
