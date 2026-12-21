@@ -15,7 +15,7 @@ yq -r '.spec.params[] | select(.name == "evaluation-image" or .name == "trial-im
 ```
 
 Check the embedded Task's version, parameters, steps and results. Repeat for the
-PR manifest. The [rh-sre example](onboarding.md#1-inspect-the-actual-consumer)
+PR manifest. The [rh-sre example](onboarding.md#1-connect-pipelines-as-code)
 uses `plugin-component-build` 2.0.0, `aeh-skill-eval` 4.0.0, `check-pr-label`
 0.4.2, `verify-plugin-evidence` 1.0.0 and `collect-plugin-context` 1.0.0.
 The Pipeline maps `trial-image` to `aeh-image`. The [evaluator runbook](https://github.com/RHEcosystemAppEng/agentic_eval_flow/blob/skill-evaluator/Docs/images.md)
@@ -126,7 +126,7 @@ Expect `Pushed: <registry>/<task>:<version>@sha256:…` and the intended Task na
    `compass-task-bundle` for the corresponding Task. Keep `prepare-task-bundle`
    independent. An image-only change updates `evaluation-image` or `trial-image`.
    For generic callers, check [status filtering](../task/check-pr-label/README.md#generic-label-check).
-3. [Observe the PR and push](onboarding.md#3-observe-the-first-run). Confirm
+3. [Observe the PR and push](onboarding.md#3-test-tier-1-on-a-pull-request). Confirm
    the selected tiers, inventory, `PLUGIN_EVALUATION`, archive receipt,
    `PLUGIN_VERIFICATION` and `COMPASS_CONTEXT`. Review EC feedback for the
    new Snapshot. Check any separately installed publisher's receipt.

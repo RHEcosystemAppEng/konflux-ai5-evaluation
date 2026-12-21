@@ -11,8 +11,11 @@ Task layout, versioning, linting, and integration tests follow `task-repo-shared
 
 | Job | Guide |
 |---|---|
-| Onboard a plugin or author a Tier 2 submission | [Plugin owner guide](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/konflux-p02/docs/README.md) |
-| Connect a plugin build to the catalog | [Consumer wiring](docs/onboarding.md) and [rh-sre walkthrough](docs/examples/skills-evaluation-usage.md) |
+| Existing plugin, no Konflux Component yet | [Register it, connect PaC and verify both tiers](docs/onboarding.md) |
+| Configure EnMaaS or another provider | [Model credentials and OpenShift trial pods](docs/workload-setup.md) |
+| Send skill facts to Compass | [Install the optional publication scenario](docs/compass-publication.md) |
+| Author a Tier 2 submission | [Plugin owner guide](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/konflux-p02/docs/README.md) |
+| Connect a plugin build to the catalog | [PipelineRun setup](docs/onboarding.md#1-connect-pipelines-as-code) and [rh-sre walkthrough](docs/examples/skills-evaluation-usage.md) |
 | Build or update an evaluator image or Task bundle | [Build and roll out a bundle](docs/build-and-update.md) |
 | Diagnose an EC denial or run a release | [Managed operator runbook](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/RUNBOOK.md) |
 

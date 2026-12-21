@@ -1,0 +1,41 @@
+# Example for a GitHub source and a tenant with the Konflux image controller.
+# Replace the sample values and set the namespace with oc -n.
+# If the Application already exists, omit this first document.
+apiVersion: appstudio.redhat.com/v1alpha1
+kind: Application
+metadata:
+  name: example-app
+spec:
+  displayName: example-app
+---
+apiVersion: appstudio.redhat.com/v1alpha1
+kind: Component
+metadata:
+  name: example-plugin
+  annotations:
+    build.appstudio.openshift.io/request: configure-pac-no-mr
+    git-provider: github
+    git-provider-url: https://github.com
+spec:
+  application: example-app
+  componentName: example-plugin
+  source:
+    git:
+      url: https://github.com/example-org/example-repo.git
+      revision: main
+      context: .
+      dockerfileUrl: containers/plugin/Containerfile
+---
+apiVersion: appstudio.redhat.com/v1alpha1
+kind: ImageRepository
+metadata:
+  name: example-plugin
+  annotations:
+    image-controller.appstudio.redhat.com/update-component-image: 'true'
+  labels:
+    appstudio.redhat.com/application: example-app
+    appstudio.redhat.com/component: example-plugin
+spec:
+  image:
+    name: example-tenant/example-app/example-plugin
+    visibility: private

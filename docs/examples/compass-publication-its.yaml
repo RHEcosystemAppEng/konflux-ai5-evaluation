@@ -1,0 +1,37 @@
+# Replace the example names, namespace, URL and both digest references.
+# Konflux supplies SNAPSHOT. Never put credential values in this file.
+apiVersion: appstudio.redhat.com/v1beta2
+kind: IntegrationTestScenario
+metadata:
+  name: example-plugin-compass-publication
+  labels:
+    test.appstudio.openshift.io/optional: 'true'
+spec:
+  application: example-app
+  contexts:
+    - name: push
+  resolverRef:
+    resolver: bundles
+    resourceKind: pipelinerun
+    params:
+      - name: name
+        value: compass-publication
+      - name: kind
+        value: pipelinerun
+      - name: bundle
+        value: 'registry.example.org/team/pipeline-compass-publication@sha256:REPLACE_BUNDLE_DIGEST'
+  params:
+    - name: COMPONENT
+      value: example-plugin
+    - name: POLICY_CONFIGURATION
+      value: example-tenant/plugin-release-ec
+    - name: PUBLISHER_IMAGE
+      value: 'registry.example.org/team/component-tools@sha256:REPLACE_IMAGE_DIGEST'
+    - name: COMPASS_URL
+      value: https://compass.example.org
+    - name: COMPASS_SECRET
+      value: example-compass-writer
+    - name: COMPASS_TOKEN_KEY
+      value: token
+    - name: REGISTRY_SECRET
+      value: example-candidate-reader
