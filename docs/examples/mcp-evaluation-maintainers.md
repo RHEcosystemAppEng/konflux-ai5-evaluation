@@ -69,7 +69,7 @@ flowchart LR
   server's ServiceAccount `mcp-eval-<server>-sa` and the namespace label name the
   same component; that match is what the admission policies enforce. A
   ServiceAccount can create namespaces only with its own `<server>` in the label,
-  change and delete only namespaces labeled with it, and create RoleBindings
+  delete only namespaces labeled with it, and create RoleBindings
   only inside them. One server cannot read or change another server's
   runs.
 - Run namespaces cannot reach the rest of the cluster, and all traffic is
@@ -163,11 +163,10 @@ every server, and they reject any other ServiceAccount in `mcp-eval`, such as
 The first policy lets a ServiceAccount create a namespace only if its name starts
 with `mcp-eval-` and it carries the labels `abevalflow/server=<server>` and
 `abevalflow/type=mcp-eval`. The second label is what the
-[host-network policy](#6-network-isolation) selects on, so it cannot be left out. It
-lets the ServiceAccount change or delete a namespace only if the server label
-already names it, and never lets it change the labels. The labels are
-trustworthy because this policy requires them at creation and the ServiceAccount
-cannot edit them afterwards.
+[network isolation policies](#6-network-isolation) select on, so it cannot be left
+out. It lets the ServiceAccount delete a namespace only if it has the same name
+prefix and labels. The labels are trustworthy because this policy requires them
+at creation and the ServiceAccount cannot edit them afterwards.
 
 ```yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -182,7 +181,7 @@ spec:
     resourceRules:
     - apiGroups: [""]
       apiVersions: [v1]
-      operations: [CREATE, UPDATE, DELETE]
+      operations: [CREATE, DELETE]
       resources: [namespaces]
   matchConditions:
   - name: only-server-service-accounts
@@ -194,32 +193,24 @@ spec:
     expression: >-
       variables.saName.matches("^mcp-eval-.+-sa$")
         ? variables.saName.substring(9, variables.saName.size() - 3) : ""
-  - name: newOwner
-    expression: >-
-      request.operation != "DELETE" && has(object.metadata.labels) &&
-      "abevalflow/server" in object.metadata.labels
-        ? object.metadata.labels["abevalflow/server"] : ""
-  - name: oldOwner
-    expression: >-
-      request.operation != "CREATE" && has(oldObject.metadata.labels) &&
-      "abevalflow/server" in oldObject.metadata.labels
-        ? oldObject.metadata.labels["abevalflow/server"] : ""
+  # The namespace being created, or the one being deleted
+  - name: ns
+    expression: 'request.operation == "CREATE" ? object : oldObject'
   validations:
   - expression: variables.server != ""
     message: "only ServiceAccounts named mcp-eval-<server>-sa may manage evaluation namespaces"
-  - expression: request.operation == "DELETE" || variables.newOwner == variables.server
-    message: "a server ServiceAccount must label its namespaces abevalflow/server=<server>"
+  - expression: variables.ns.metadata.name.startsWith("mcp-eval-")
+    message: "a server ServiceAccount may only create or delete namespaces named mcp-eval-*"
   - expression: >-
-      request.operation == "DELETE" ||
-      (has(object.metadata.labels) && "abevalflow/type" in object.metadata.labels &&
-       object.metadata.labels["abevalflow/type"] == "mcp-eval")
-    message: "a server ServiceAccount must label its namespaces abevalflow/type=mcp-eval"
-  - expression: request.operation == "CREATE" || variables.oldOwner == variables.server
-    message: "a server ServiceAccount may only change or delete namespaces it owns"
+      has(variables.ns.metadata.labels) &&
+      "abevalflow/server" in variables.ns.metadata.labels &&
+      variables.ns.metadata.labels["abevalflow/server"] == variables.server
+    message: "a server ServiceAccount may only create or delete namespaces labeled abevalflow/server=<server>"
   - expression: >-
-      request.operation == "DELETE" ||
-      object.metadata.name.startsWith("mcp-eval-")
-    message: "a server ServiceAccount may only create namespaces named mcp-eval-*"
+      has(variables.ns.metadata.labels) &&
+      "abevalflow/type" in variables.ns.metadata.labels &&
+      variables.ns.metadata.labels["abevalflow/type"] == "mcp-eval"
+    message: "a server ServiceAccount may only create or delete namespaces labeled abevalflow/type=mcp-eval"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -252,7 +243,7 @@ spec:
     resourceRules:
     - apiGroups: [rbac.authorization.k8s.io]
       apiVersions: [v1]
-      operations: [CREATE, UPDATE]
+      operations: [CREATE]
       resources: [rolebindings]
   matchConditions:
   - name: only-server-service-accounts
@@ -274,8 +265,11 @@ spec:
     message: "only ServiceAccounts named mcp-eval-<server>-sa may manage evaluation namespaces"
   - expression: >-
       variables.namespaceOwner == variables.server &&
-      request.namespace.startsWith("mcp-eval-")
-    message: "a server ServiceAccount may only create RoleBindings in namespaces it owns"
+      request.namespace.startsWith("mcp-eval-") &&
+      has(namespaceObject.metadata.labels) &&
+      "abevalflow/type" in namespaceObject.metadata.labels &&
+      namespaceObject.metadata.labels["abevalflow/type"] == "mcp-eval"
+    message: "a server ServiceAccount may only create RoleBindings in run namespaces it owns"
   - expression: >-
       (object.roleRef.kind == "ClusterRole" &&
         object.roleRef.name == "mcp-eval-ephemeral-access-cr" &&
