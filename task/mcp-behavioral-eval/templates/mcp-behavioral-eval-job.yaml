@@ -9,7 +9,8 @@ spec:
   template:
     metadata:
       labels:
-        abevalflow/role: behavioral
+        abevalflow/mcp-client: "true"
+        abevalflow/llm-access: "true"
     spec:
       restartPolicy: Never
       volumes:

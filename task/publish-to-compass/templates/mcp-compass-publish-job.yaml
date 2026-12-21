@@ -9,7 +9,7 @@ spec:
   template:
     metadata:
       labels:
-        abevalflow/role: publisher
+        abevalflow/compass-access: "true"
     spec:
       restartPolicy: Never
       volumes:

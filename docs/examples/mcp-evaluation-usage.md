@@ -92,7 +92,7 @@ so `deploy-mcp` rejects charts that:
 
 - enable `hostNetwork`,
 - define NetworkPolicies, ClusterRoles or ClusterRoleBindings,
-- set the reserved `abevalflow/role` label.
+- set reserved `abevalflow/` labels.
 
 Helm hooks and CRD installation are disabled for the same reason.
 

@@ -283,10 +283,10 @@ spec:
               echo "MCP URL: ${MCP_URL}"
               echo "Release name: ${RELEASE_NAME}"
 
-              MCP_ROLE=$(kubectl get deployment test-mcp-server -n "${NAMESPACE}" \
-                -o jsonpath='{.spec.template.metadata.labels.abevalflow/role}')
-              if [ "$MCP_ROLE" != mcp ]; then
-                echo "FAIL: Deployment Pod template missing the mcp network role"
+              MCP_SERVER=$(kubectl get deployment test-mcp-server -n "${NAMESPACE}" \
+                -o jsonpath='{.spec.template.metadata.labels.abevalflow/mcp-server}')
+              if [ "$MCP_SERVER" != true ]; then
+                echo "FAIL: Deployment Pod template missing the abevalflow/mcp-server label"
                 exit 1
               fi
               ENV_WINDOW=$(kubectl get deployment test-mcp-server -n "$NAMESPACE" \
@@ -301,7 +301,7 @@ spec:
               kubectl get networkpolicy mcp-eval-default-deny -n "$NAMESPACE"
               kubectl wait -n "$NAMESPACE" --for=condition=Available --timeout=120s deployment/test-mcp-server
               MCP_IP=$(kubectl get service test-mcp-server -n "$NAMESPACE" -o jsonpath='{.spec.clusterIP}')
-              kubectl run check-mcp -n "$NAMESPACE" --labels=abevalflow/role=conformance --restart=Never \
+              kubectl run check-mcp -n "$NAMESPACE" --labels=abevalflow/mcp-client=true --restart=Never \
                 --image=registry.access.redhat.com/ubi9/python-312:latest --command -- \
                 python3 -c 'import socket, sys; socket.create_connection((sys.argv[1], 8080), timeout=10).close()' "$MCP_IP"
               kubectl wait -n "$NAMESPACE" --for=jsonpath='{.status.phase}'=Succeeded --timeout=120s pod/check-mcp

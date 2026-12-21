@@ -8,7 +8,7 @@ image pull and credential Secrets from the pipeline namespace to the
 ephemeral namespace before deployment.
 
 Charts must not enable `hostNetwork`, define NetworkPolicies, ClusterRoles or
-ClusterRoleBindings, or set the reserved `abevalflow/role` label. The Task
+ClusterRoleBindings, or set reserved `abevalflow/` labels. The Task
 checks rendered manifests before installation. Helm hooks and CRD installation
 are disabled to prevent bypassing that check.
 Resources with a top-level `items` array must use a Kubernetes List kind.

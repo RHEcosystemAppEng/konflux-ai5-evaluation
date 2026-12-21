@@ -69,7 +69,7 @@ spec:
               set -euo pipefail
               kubectl run "$FIXTURE" -n "$TEST_NAMESPACE" \
                 --image=registry.access.redhat.com/ubi9/python-312:latest \
-                --labels=abevalflow/role=behavioral --restart=Never --command -- \
+                --labels=abevalflow/mcp-client=true --restart=Never --command -- \
                 python3 -u -c '
               from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
               from threading import Thread
@@ -237,7 +237,7 @@ spec:
               kubectl get networkpolicy -n "$NAMESPACE_NAME"
               kubectl run mcp -n "$NAMESPACE_NAME" \
                 --image=registry.access.redhat.com/ubi9/python-312:latest \
-                --labels=abevalflow/role=mcp --restart=Never --command -- \
+                --labels=abevalflow/mcp-server=true --restart=Never --command -- \
                 python3 -u -c '
               from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
               from threading import Thread
@@ -248,14 +248,19 @@ spec:
               sleep(900)
               '
               # A second chart pod, to check that chart pods can reach each other.
-              kubectl run mcp-peer -n "$NAMESPACE_NAME" --labels=abevalflow/role=mcp \
+              kubectl run mcp-peer -n "$NAMESPACE_NAME" --labels=abevalflow/mcp-server=true \
                 --image=registry.access.redhat.com/ubi9/python-312:latest --restart=Never --command -- \
                 python3 -c 'import time; time.sleep(900)'
+              # Same access labels as the Job templates. The outsider's labels are
+              # not "true", so they open nothing.
               for ROLE in behavioral conformance publisher outsider unlabeled; do
-                LABELS=()
-                if [ "$ROLE" != unlabeled ]; then
-                  LABELS=(--labels="abevalflow/role=$ROLE")
-                fi
+                case "$ROLE" in
+                  behavioral) LABELS=(--labels=abevalflow/mcp-client=true,abevalflow/llm-access=true) ;;
+                  conformance) LABELS=(--labels=abevalflow/mcp-client=true,abevalflow/openapi-access=true) ;;
+                  publisher) LABELS=(--labels=abevalflow/compass-access=true) ;;
+                  outsider) LABELS=(--labels=abevalflow/mcp-client=false,abevalflow/llm-access=false) ;;
+                  unlabeled) LABELS=() ;;
+                esac
                 kubectl run "$ROLE" -n "$NAMESPACE_NAME" "${LABELS[@]}" \
                   --image=registry.access.redhat.com/ubi9/python-312:latest --restart=Never --command -- \
                   python3 -c 'import time; time.sleep(900)'
@@ -316,7 +321,7 @@ spec:
                   "conformance": [(mcp, 8080, True), (backend, 8083, True), (backend, 8082, False),
                                   (backend, 8081, False), (backend, 8084, False), (backend, 8085, False)],
                   "publisher": [(backend, 8082, True), (mcp, 8080, False), (backend, 8081, False)],
-                  "outsider": [(mcp, 8080, False), (backend, 8080, False)],
+                  "outsider": [(mcp, 8080, False), (backend, 8080, False), (backend, 8081, False)],
                   "unlabeled": [(backend, 8080, False)],
                   "cross-namespace": [(mcp, 8080, False)],
               }

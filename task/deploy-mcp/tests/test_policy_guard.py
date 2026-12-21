@@ -86,13 +86,15 @@ class PolicyGuardTests(unittest.TestCase):
                 result = self.run_guard({"apiVersion": "v1", "kind": kind, "items": [pod]})
                 self.assertEqual(result.returncode, 0, result.stderr)
                 labels = yaml.safe_load(result.stdout)["items"][0]["metadata"]["labels"]
-                self.assertEqual(labels["abevalflow/role"], "mcp")
+                self.assertEqual(labels["abevalflow/mcp-server"], "true")
 
     def test_rejects_reserved_labels(self):
-        self.assert_rejected(
-            {"apiVersion": "v1", "kind": "Pod", "metadata": {"labels": {"abevalflow/role": "mcp"}}},
-            "chart must not set the reserved abevalflow/role label",
-        )
+        for label in ("abevalflow/mcp-server", "abevalflow/mcp-client", "abevalflow/llm-access"):
+            with self.subTest(label=label):
+                self.assert_rejected(
+                    {"apiVersion": "v1", "kind": "Pod", "metadata": {"labels": {label: "true"}}},
+                    "chart must not set reserved abevalflow/ labels",
+                )
 
     def test_rejects_host_network(self):
         self.assert_rejected(
