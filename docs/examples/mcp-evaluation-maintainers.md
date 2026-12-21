@@ -592,9 +592,14 @@ oc delete namespace <mcp-eval-...>                         # remove one
 Replace the Secret in `mcp-eval-secrets` (`oc create secret ... --dry-run=client -o yaml | oc apply -f -`).
 Per-run namespaces copy credentials at run time, so the next run picks up the
 new value; no pipeline change is needed. To rotate an MCP server kubeconfig,
-delete its `mcp-eval-<mcp-server-name>-sa-token` Secret in `mcp-eval` (this revokes the token),
-repeat [onboarding](#onboarding-an-mcp-server) step 1, and have the owners update
-`mcp-eval-<mcp-server-name>-kubeconfig`.
+delete its ServiceAccount and token Secret (deleting the token revokes it;
+deleting the ServiceAccount lets you reuse the generation script), repeat
+[onboarding](#onboarding-an-mcp-server) step 1 with the same `ORG`, and have the
+owners update `mcp-eval-<mcp-server-name>-kubeconfig`:
+
+```bash
+oc delete serviceaccount,secret -n mcp-eval -l abevalflow/server=<mcp-server-name>
+```
 
 ### Offboard an MCP server
 
