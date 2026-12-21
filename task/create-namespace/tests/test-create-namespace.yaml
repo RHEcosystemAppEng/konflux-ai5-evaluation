@@ -255,10 +255,10 @@ spec:
               # not "true", so they open nothing.
               for ROLE in behavioral conformance publisher outsider unlabeled; do
                 case "$ROLE" in
-                  behavioral) LABELS=(--labels=abevalflow/mcp-client=true,abevalflow/llm-access=true) ;;
-                  conformance) LABELS=(--labels=abevalflow/mcp-client=true,abevalflow/openapi-access=true) ;;
-                  publisher) LABELS=(--labels=abevalflow/compass-access=true) ;;
-                  outsider) LABELS=(--labels=abevalflow/mcp-client=false,abevalflow/llm-access=false) ;;
+                  behavioral) LABELS=("--labels=abevalflow/mcp-client=true,abevalflow/llm-access=true") ;;
+                  conformance) LABELS=("--labels=abevalflow/mcp-client=true,abevalflow/openapi-access=true") ;;
+                  publisher) LABELS=("--labels=abevalflow/compass-access=true") ;;
+                  outsider) LABELS=("--labels=abevalflow/mcp-client=false,abevalflow/llm-access=false") ;;
                   unlabeled) LABELS=() ;;
                 esac
                 kubectl run "$ROLE" -n "$NAMESPACE_NAME" "${LABELS[@]}" \
