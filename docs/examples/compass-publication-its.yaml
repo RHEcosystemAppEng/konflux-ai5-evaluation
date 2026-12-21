@@ -1,5 +1,5 @@
 # Set the application, component, policy, Compass URL and Secret references for your tenant.
-# The bundle and publisher image match the installed rh-sre and rh-telco scenarios.
+# The publisher uses the shared tools image from onboarding.md. Confirm integration pull access.
 # Konflux supplies SNAPSHOT. Never put credential values in this file.
 apiVersion: appstudio.redhat.com/v1beta2
 kind: IntegrationTestScenario
@@ -27,7 +27,7 @@ spec:
     - name: POLICY_CONFIGURATION
       value: example-tenant/plugin-release-ec
     - name: PUBLISHER_IMAGE
-      value: 'quay.io/ecosystem-appeng/plugin-pipeline-tools:rh-sre-signed-scanner-v2-283147d94a3b@sha256:7d64437540d29d96256a115ba70ec60a3cfb5c408b6bbf70ee3c8bbb39937f76'
+      value: 'quay.io/redhat-user-workloads/ai5-marketplace-tenant/publication-pipeline-tools@sha256:3b6764791e78a29970a62ff3e00aa3e9952a9489163462f2dc7d943cee74d312'
     - name: COMPASS_URL
       value: https://compass.example.org
     - name: COMPASS_SECRET

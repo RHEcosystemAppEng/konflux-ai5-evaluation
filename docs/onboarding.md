@@ -63,7 +63,28 @@ Each **PipelineRun** describes one execution of the shared build pipeline. A **T
 |---|---|
 | [Pull request](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9d7589a95411f2931d15bf75d20d027545c014ca/.tekton/rh-sre-pull-request.yaml) | `tiers: '1'` skips label lookup. The candidate tag starts with `on-pr-`. |
 | [Push](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9d7589a95411f2931d15bf75d20d027545c014ca/.tekton/rh-sre-push.yaml) | `tiers: auto` looks up the merged PR. Add `evaluate` before merge to request both tiers. Reviews use GLM 5.3. The [submission](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9d7589a95411f2931d15bf75d20d027545c014ca/submissions/rh-sre/cve-validation/eval-control.yaml) supplies agent and judge settings. |
-| Both events | Pin the Pipeline and Task bundles and the runner, trial, tools and evidence images by digest. Set `persist` to the empty string. The CLI 0.8 runner rejects the Pipeline's `postgres` default. |
+| Both events | Pin the Pipeline and Task bundles and the runner, trial and [shared tools image](#choose-the-plugin-tools-image) by digest. Set `persist` to the empty string. The CLI 0.8 runner rejects the Pipeline's `postgres` default. |
+
+### Choose the plugin tools image
+
+The linked rh-sre files use two older images. For a new setup, use the following **single image** if your tenant approves it. In both files, replace the existing `tools-image` and `evidence-image` entries under `spec.params`. Keep the other entries.
+
+```yaml
+- name: tools-image
+  value: quay.io/redhat-user-workloads/ai5-marketplace-tenant/publication-pipeline-tools@sha256:3b6764791e78a29970a62ff3e00aa3e9952a9489163462f2dc7d943cee74d312
+- name: evidence-image
+  value: quay.io/redhat-user-workloads/ai5-marketplace-tenant/publication-pipeline-tools@sha256:3b6764791e78a29970a62ff3e00aa3e9952a9489163462f2dc7d943cee74d312
+```
+
+| Where | Parameter | What runs |
+|---|---|---|
+| PR and push | `tools-image` | `prepare-plugin` assembles the plugin package and lists the skills to evaluate. |
+| PR and push | `evidence-image` | `verify-build` checks the candidate against its report. `collect-compass` reads catalog and SoundCheck data. |
+| [Optional Compass scenario](compass-publication.md) | `PUBLISHER_IMAGE` | After a push, `publish-compass` uses the signed evidence and matching report to write facts. Only this scenario needs the write token. |
+
+Keep `evaluation-image` for the evaluator and `trial-image` for the agent pods. Keep `output-image` pointed at your plugin’s own repository.
+
+**Before switching an existing build**, ask the tenant operator to [check approval for both build roles](build-and-update.md#check-the-plugin-tools-image). If your tenant requires different images, keep its approved values. The shared image passed a local test with synthetic results and a mock Compass server. Verify your tenant’s access and policy with the [Tier 1 PR](#3-test-tier-1-on-a-pull-request) and [check publication after a push](compass-publication.md).
 
 ### Adapt both files before opening the PR
 

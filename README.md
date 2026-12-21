@@ -96,9 +96,10 @@ in signed image provenance. Native EC checks approved producers and every skill.
 Start with [onboarding](docs/onboarding.md). Task READMEs describe interfaces,
 Secrets and workspaces.
 
-Preparation uses the official Konflux `run-script-oci-ta` Task and the approved
-`plugin-pipeline` tools image. The build Pipeline owns the command and result
-wiring.
+Preparation uses the official Konflux `run-script-oci-ta` Task and the
+[shared plugin tools image](docs/onboarding.md#choose-the-plugin-tools-image).
+The same image can verify evidence, read Compass context and publish facts in
+the separate [Compass scenario](docs/compass-publication.md).
 
 The separate MCP Task `publish-to-compass` creates a temporary ConfigMap on the target cluster to
 mount generated fact files into its publishing Job. The task deletes that

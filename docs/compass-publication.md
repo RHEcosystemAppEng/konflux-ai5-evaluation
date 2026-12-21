@@ -12,7 +12,7 @@ An opted-in Tier 1 push can publish static observations. A missing behavioral me
 
 ## 1. Prepare the developer namespace
 
-Save [compass-publication-its.yaml](examples/compass-publication-its.yaml) locally. The [PipelineRun bundle](../pipelines/compass-publication/compass-publication.yaml) and `PUBLISHER_IMAGE` are already pinned to the versions used by the rh-sre and rh-telco scenarios in `ai5-marketplace-tenant` on 2026-12-21. Keep both unless your tenant requires a different approved pair.
+Save [compass-publication-its.yaml](examples/compass-publication-its.yaml) locally. It pins the [PipelineRun bundle](../pipelines/compass-publication/compass-publication.yaml) used by the rh-sre and rh-telco scenarios on 2026-12-21 and sets `PUBLISHER_IMAGE` to the [shared plugin tools image](onboarding.md#choose-the-plugin-tools-image). Those deployments used an older publisher. For an existing installation, [check pull access and approvals](build-and-update.md#check-the-plugin-tools-image) before updating the scenario. Keep the write Secret in the scenario even when the build uses the same image.
 
 | What to customize | Where to find it |
 |---|---|

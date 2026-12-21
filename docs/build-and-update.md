@@ -26,6 +26,14 @@ uses a separate PipelineRun bundle. If installed, read its `bundle` from the
 IntegrationTestScenario's `spec.resolverRef.params`. Inspect that reference with
 `tkn bundle list "$PUBLISHER_BUNDLE" -o yaml`. The GitHub example omits this scenario.
 
+## Check the plugin tools image
+
+The [publication-pipeline-tools Component](https://konflux-ui.apps.stone-prod-p02.hjvn.p1.openshiftapps.com/ns/ai5-marketplace-tenant/applications/publication-pipeline-impl/components/publication-pipeline-tools) (internal) builds the [shared image](onboarding.md#choose-the-plugin-tools-image). Changing the image alone does not require rebuilding the Task bundles.
+
+1. Compare the two build parameters printed above for **both** events. Enterprise Contract (EC) checks which images produced the evidence. Have the policy owner confirm `tools-image` in `plugin_tools_images` and `evidence-image` in `plugin_evidence_images`, even when both use the same digest. See the [producer configuration](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/docs/CONSUMER-CONTRACT.md) (internal).
+2. Confirm the build service account can pull the image. For publication, check the integration service account separately and inspect `spec.params` → `PUBLISHER_IMAGE` in the [scenario](compass-publication.md). Changing the build files leaves an installed scenario unchanged.
+3. Check the PR for successful preparation, `PLUGIN_VERIFICATION` and `COMPASS_CONTEXT`. Check EC feedback on the Snapshot. For an opted-in push, confirm `COMPASS_PUBLICATION` and the skill’s facts in Compass.
+
 ## Test a Konflux selector bundle
 
 The [PR build](../.tekton/task-check-pr-label-pull-request.yaml) targets `main`
