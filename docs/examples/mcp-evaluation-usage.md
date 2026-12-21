@@ -226,8 +226,9 @@ Tasks in the same step run in parallel.
 ## Network access
 
 Each evaluation runs in an isolated namespace. Your MCP server can make
-outgoing connections only to DNS and to the backends you declare, and only the
-evaluation tasks can connect to it. Declare what your server needs in the
+outgoing connections only to DNS, to the other pods of its chart, and to the
+backends you declare. Only the evaluation tasks and the chart's own pods can
+connect to it. Declare what your server needs in the
 optional `mcp-endpoints` Secret in your tenant namespace:
 
 | Key | Declare it when | Example |
@@ -596,7 +597,7 @@ defaults in the table apply.
 
 | Task | Parameter | Default | Purpose |
 |------|-----------|---------|---------|
-| `create-namespace` | `service-port` | `8080` | Port the evaluation Jobs may use to reach your server. Set the same value as `service-port` on `deploy-mcp-oci-ta` and the evaluation tasks |
+| `create-namespace` | `service-port` | `8080` | Port the MCP evaluators use to reach your server. Set the same value as `service-port` on `deploy-mcp-oci-ta` and the evaluation tasks |
 | `deploy-mcp-oci-ta` | `helm-chart-path` | `chart` | Chart directory |
 | | `values-test-path` | `values-test.yaml` | Test values file |
 | | `repo-subdir` | `.` | Subdirectory containing the chart, for monorepos |

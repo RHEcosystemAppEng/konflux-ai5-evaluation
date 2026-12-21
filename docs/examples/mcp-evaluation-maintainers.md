@@ -72,10 +72,9 @@ flowchart LR
   change and delete only namespaces labeled with it, and bind the access role,
   to itself, only inside them. One server cannot read or change another server's
   runs.
-- Each run namespace is network-isolated: `create-namespace` installs default-deny
-  ingress and egress NetworkPolicies, then opens only DNS, the declared
-  endpoints and the evaluator-to-MCP path. Host networking is denied by an
-  admission policy. See [Network isolation](#6-network-isolation).
+- Run namespaces cannot reach the rest of the cluster, and all traffic is
+  denied by default; `create-namespace` opens only what the run needs. See
+  [Network isolation](#6-network-isolation).
 - LLM and Compass credentials are stored only on the target cluster. The
   tasks copy them from `mcp-eval-secrets` into the per-run namespace at run time. All
   servers can read the shared Secrets; the copies in a run namespace are
@@ -326,7 +325,7 @@ rules:
   verbs: [get, list, create, delete]
 - apiGroups: [networking.k8s.io]
   resources: [networkpolicies]
-  verbs: [get, list, create, update, patch, delete]
+  verbs: [get, list, create]
 - apiGroups: [""]
   resources: [resourcequotas, limitranges]
   verbs: [get, list, create, update, patch, delete]
@@ -432,45 +431,152 @@ oc create secret generic mcp-eval-ca --namespace=mcp-eval-secrets \
 
 ### 6. Network isolation
 
-`create-namespace` installs default-deny NetworkPolicies in every run namespace
-and opens only the endpoints listed in the `egress-endpoints` key of the
-[Secrets](#5-secrets). Before the first run:
+Run pods are isolated by three kinds of policy:
 
-- Use a CNI that enforces NetworkPolicy. Otherwise the policies are ignored.
-- Install this admission policy once. NetworkPolicies do not apply to pods on
-  the host network, so it rejects them in run namespaces (labeled
-  `abevalflow/type=mcp-eval`):
+- **AdminNetworkPolicy (ANP), cluster-wide:** blocks egress from run namespaces
+  into the rest of the cluster. NetworkPolicies cannot override it.
+- **BaselineAdminNetworkPolicy (BANP), cluster-wide:** denies all ingress and
+  egress by default.
+- **NetworkPolicies, per run namespace:** `create-namespace` installs a
+  default-deny policy, then opens DNS, the evaluator-to-MCP path, traffic
+  between the chart pods, and the declared endpoints: the `egress-endpoints`
+  key of the maintainers' [Secrets](#5-secrets), and the `backend-endpoints`
+  and `openapi-endpoints` keys of the owner's `mcp-endpoints` Secret.
 
-```yaml
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicy
-metadata:
-  name: mcp-eval-deny-host-network
-spec:
-  failurePolicy: Fail
-  matchConstraints:
-    resourceRules:
-      - apiGroups: [""]
-        apiVersions: ["v1"]
-        operations: ["CREATE", "UPDATE"]
-        resources: ["pods"]
-        scope: Namespaced
-  validations:
-    - expression: "!has(object.spec.hostNetwork) || !object.spec.hostNetwork"
-      message: Host networking is forbidden in MCP evaluation namespaces.
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicyBinding
-metadata:
-  name: mcp-eval-deny-host-network
-spec:
-  policyName: mcp-eval-deny-host-network
-  validationActions: [Deny]
-  matchResources:
-    namespaceSelector:
-      matchLabels:
-        abevalflow/type: mcp-eval
-```
+The BANP and the default-deny NetworkPolicy are two layers of the same
+default; only the NetworkPolicy also blocks ingress from outside the cluster.
+Server ServiceAccounts cannot change the ANP or BANP, and can create but not
+change or delete NetworkPolicies. A kubeconfig holder can still add
+NetworkPolicies that open external egress. That is acceptable, because owners
+choose their own backends; the ANP keeps the cluster itself out of reach.
+
+Requirements:
+
+- OpenShift 4.16 or later with OVN-Kubernetes.
+- Only cluster-admins and server ServiceAccounts may set the `abevalflow/type`
+  namespace label, which both cluster policies select on. The namespace guard
+  enforces this for server ServiceAccounts.
+- MCP backends must run outside the cluster, or in the run namespace itself.
+
+Install these once:
+
+1. **ANP.** The first rule passes DNS on to the NetworkPolicies. The others
+   deny egress to every non-run namespace, to all nodes (API server, kubelets,
+   routers) and to the cloud metadata address. An ANP cannot select "the same
+   namespace", so traffic between run namespaces is blocked by the BANP and
+   the receiving namespace's NetworkPolicies instead.
+
+   ```yaml
+   apiVersion: policy.networking.k8s.io/v1alpha1
+   kind: AdminNetworkPolicy
+   metadata:
+     name: mcp-eval-cluster-isolation
+     labels:
+       app.kubernetes.io/name: mcp-eval
+   spec:
+     # Lower numbers take precedence. Pick a priority no other ANP uses.
+     priority: 50
+     subject:
+       namespaces:
+         matchLabels:
+           abevalflow/type: mcp-eval
+     egress:
+     - name: pass-dns
+       action: Pass
+       to:
+       - namespaces:
+           matchLabels:
+             kubernetes.io/metadata.name: openshift-dns
+       ports:
+       - portNumber:
+           protocol: UDP
+           port: 5353
+       - portNumber:
+           protocol: TCP
+           port: 5353
+     - name: deny-other-namespaces
+       action: Deny
+       to:
+       - namespaces:
+           matchExpressions:
+           - key: abevalflow/type
+             operator: DoesNotExist
+     - name: deny-nodes
+       action: Deny
+       to:
+       - nodes: {}
+     - name: deny-cloud-metadata
+       action: Deny
+       to:
+       - networks:
+         - 169.254.169.254/32
+   ```
+
+2. **BANP.** It also covers run namespaces before their NetworkPolicies exist,
+   and namespaces created without any. A cluster has at most one BANP, named
+   `default`; if yours already exists, add these rules to it.
+
+   ```yaml
+   apiVersion: policy.networking.k8s.io/v1alpha1
+   kind: BaselineAdminNetworkPolicy
+   metadata:
+     name: default
+     labels:
+       app.kubernetes.io/name: mcp-eval
+   spec:
+     subject:
+       namespaces:
+         matchLabels:
+           abevalflow/type: mcp-eval
+     ingress:
+     - name: mcp-eval-default-deny-ingress
+       action: Deny
+       from:
+       - namespaces: {}
+     egress:
+     - name: mcp-eval-default-deny-egress
+       action: Deny
+       to:
+       - namespaces: {}
+       - nodes: {}
+       - networks:
+         - 0.0.0.0/0
+         - ::/0
+   ```
+
+3. **Admission policy: no host networking.** None of the policies above apply
+   to host-network pods, so this rejects them in run namespaces:
+
+   ```yaml
+   apiVersion: admissionregistration.k8s.io/v1
+   kind: ValidatingAdmissionPolicy
+   metadata:
+     name: mcp-eval-deny-host-network
+   spec:
+     failurePolicy: Fail
+     matchConstraints:
+       resourceRules:
+         - apiGroups: [""]
+           apiVersions: ["v1"]
+           operations: ["CREATE", "UPDATE"]
+           resources: ["pods"]
+           scope: Namespaced
+     validations:
+       - expression: "!has(object.spec.hostNetwork) || !object.spec.hostNetwork"
+         message: Host networking is forbidden in MCP evaluation namespaces.
+   ---
+   apiVersion: admissionregistration.k8s.io/v1
+   kind: ValidatingAdmissionPolicyBinding
+   metadata:
+     name: mcp-eval-deny-host-network
+   spec:
+     policyName: mcp-eval-deny-host-network
+     validationActions: [Deny]
+     matchResources:
+       namespaceSelector:
+         matchLabels:
+           abevalflow/type: mcp-eval
+   ```
 
 ## Onboarding an MCP server
 

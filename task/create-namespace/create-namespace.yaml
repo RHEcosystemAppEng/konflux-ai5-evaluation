@@ -6,20 +6,14 @@ metadata:
     app.kubernetes.io/version: "0.1.0"
 spec:
   description: >-
-    Creates an ephemeral namespace for MCP server evaluation on a remote
-    target cluster and grants the MCP server's ServiceAccount access through a
-    RoleBinding that references the ClusterRole mcp-eval-ephemeral-access-cr.
-    That ClusterRole must already exist on the target cluster; it is the
-    responsibility of the target cluster maintainers to configure it.
-    The namespace is labeled abevalflow/server=<component-name> and access is
-    granted to the ServiceAccount mcp-eval-<component-name>-sa; the label and
-    the ServiceAccount must name the same component. Every attempt gets a
-    fresh, unique namespace, intended to be cleaned up by the
-    teardown-namespace task in the finally block.
-    Denies ingress and egress by default, then allows DNS,
-    declared backend destinations, and explicitly scoped evaluation traffic.
-    MCP owners provide backend and optional OpenAPI endpoints. Target cluster
-    maintainers provide LLM and Compass endpoints.
+    Creates a fresh, network-isolated namespace on the target cluster for an
+    MCP server evaluation run, gives the MCP server's ServiceAccount access to
+    it, and returns its name in the namespace-name result. All traffic is
+    denied by default. Only DNS, the declared external endpoints, traffic
+    between the chart pods, and connections from the MCP evaluators to the MCP
+    server are allowed. Requires the MCP server's kubeconfig from the target
+    cluster maintainers. The namespace created in this task is removed by the
+    teardown-namespace task from the pipeline's finally block.
   params:
     - name: component-name
       type: string
@@ -63,7 +57,7 @@ spec:
     - name: service-port
       type: string
       default: "8080"
-      description: MCP pod port allowed from same-namespace conformance and behavioral Jobs.
+      description: MCP server port the MCP evaluators in the same namespace may connect to.
     - name: dns-namespace
       type: string
       default: "openshift-dns"
@@ -274,6 +268,32 @@ spec:
               ports:
                 - protocol: TCP
                   port: $SERVICE_PORT
+        ---
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata:
+          name: mcp-eval-chart-internal
+        spec:
+          podSelector:
+            matchExpressions:
+              - key: abevalflow/role
+                operator: In
+                values: [mcp]
+          policyTypes: [Ingress, Egress]
+          ingress:
+            - from:
+                - podSelector:
+                    matchExpressions:
+                      - key: abevalflow/role
+                        operator: In
+                        values: [mcp]
+          egress:
+            - to:
+                - podSelector:
+                    matchExpressions:
+                      - key: abevalflow/role
+                        operator: In
+                        values: [mcp]
         EOF
 
         for GROUP in BACKEND LLM COMPASS OPENAPI; do
@@ -358,11 +378,11 @@ spec:
         EOF
         echo "Granted ephemeral access in namespace"
 
-    - name: apply-network-policies
+    - name: create-network-policies
       script: |
         #!/usr/bin/env bash
         set -euo pipefail
         NAMESPACE=$(cat "$(results.namespace-name.path)")
-        oc apply -n "$NAMESPACE" -f /tmp/network-policies/policies.yaml
+        oc create -n "$NAMESPACE" -f /tmp/network-policies/policies.yaml
         echo ""
         echo "=== Namespace $NAMESPACE ready ==="

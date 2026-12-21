@@ -18,11 +18,6 @@ provide a kubeconfig for it. Store the kubeconfig as the Secret
 `mcp-eval-<mcp-server-name>-kubeconfig` (key `kubeconfig`) in your Konflux tenant namespace
 and mount it as the `target-kubeconfig` workspace.
 
-Target cluster maintainers install the
-[host-network admission policy](../../docs/examples/mcp-evaluation-maintainers.md#6-network-isolation)
-once per target cluster. It denies host networking for Pods in namespaces
-labeled `abevalflow/type=mcp-eval`.
-
 ## Parameters
 
 | name | description | default value | required |
@@ -34,7 +29,7 @@ labeled `abevalflow/type=mcp-eval`.
 | llm-judge-secret | Maintainer's LLM judge Secret on the target cluster. Empty skips the lookup. | `mcp-eval-llm-judge` | false |
 | compass-secret | Maintainer's Compass Secret on the target cluster. Empty skips the lookup. | `mcp-eval-compass` | false |
 | secrets-namespace | Namespace containing the maintainer Secrets on the target cluster | `mcp-eval-secrets` | false |
-| service-port | MCP pod port allowed from evaluator Jobs; match deploy-mcp | `8080` | false |
+| service-port | MCP server port the MCP evaluators may connect to; match deploy-mcp | `8080` | false |
 | dns-namespace | Namespace of the cluster DNS resolver | `openshift-dns` | false |
 | dns-port | UDP/TCP DNS endpoint port, after Service translation | `5353` | false |
 | pipeline-sa-name | ServiceAccount name to grant access in the ephemeral namespace | `""` (uses `mcp-eval-<component-name>-sa`) | false |
@@ -54,48 +49,39 @@ labeled `abevalflow/type=mcp-eval`.
 
 ## Network access
 
-The MCP owner sets `backend-endpoints` and, if needed, `openapi-endpoints`
-in the `mcp-endpoints` Secret in the Konflux PipelineRun namespace.
-Set `openapi-endpoints` only for a spec hosted outside the MCP Service.
-The evaluator-to-MCP rule already covers a spec served through that Service.
+The namespace denies all traffic by default, then allows only what the
+evaluation needs:
 
-Target cluster maintainers declare `egress-endpoints` in the
-`mcp-eval-llm-agent`, `mcp-eval-llm-judge`, and `mcp-eval-compass` Secrets.
-The Task reads these keys using `target-kubeconfig`, whose identity needs
-`get` access to those Secrets. Both LLM lists apply to the behavioral Job.
-Leave the judge's list empty while MCPChecker uses the provider URLs from the
-agent Secret for both models. The judge Secret supplies the judge's model name.
-Set `llm-agent-secret`, `llm-judge-secret`, `compass-secret`, and
-`secrets-namespace` in the maintained Pipeline to match the Job Tasks when
-overriding their defaults.
-
-Endpoint lists use comma-separated literal IPv4:port pairs (TCP), for example
-`192.0.2.10:443,192.0.2.11:8443`. The owner of each list resolves hostnames
-using the target cluster's DNS before the run. Addresses and ports must match
-the destination after Service translation and stay valid for the run. Missing
-or empty lists add no external access. Job URLs can keep hostnames for DNS and TLS.
-DNS is allowed separately over UDP and TCP.
-
-| Pods | Allowed outgoing traffic beyond DNS |
+| Component | Allowed outgoing traffic, in addition to DNS |
 |---|---|
-| MCP/chart pods | Declared sandbox backends only |
-| Conformance Job pods | MCP port and declared external OpenAPI endpoints |
-| Behavioral Job pods | MCP port and declared LLM endpoints |
-| Publisher Job pods | Declared Compass endpoints only |
+| Your MCP server (chart pods) | Other chart pods and your declared backend endpoints |
+| Conformance evaluator (`mcp-conformance-eval`) | The MCP server port and your declared OpenAPI endpoints |
+| Behavioral evaluator (`mcp-behavioral-eval`) | The MCP server port and the LLM endpoints |
+| Compass publisher (`publish-to-compass`) | The Compass endpoints |
 
-Ingress is an explicit pipeline choice beyond the ADR's egress requirement:
-only same-namespace conformance and behavioral pods may initiate connections
-to MCP/chart pods on `service-port`. Other new application connections are
-denied. Replies and node-originated probes follow Kubernetes NetworkPolicy
-semantics.
+Chart pods can connect to each other on any port. Besides that, incoming
+connections are allowed only from the MCP evaluators in the same namespace to
+the chart pods, on `service-port`.
 
-A CNI that enforces NetworkPolicy is required. DNS defaults match OpenShift;
-for Kind, set `dns-namespace` to `kube-system` and `dns-port` to `53`.
+Declare your endpoints in the `mcp-endpoints` Secret in your Konflux tenant
+namespace:
 
-The target credentials need permission to manage NetworkPolicies in the
-created namespace. Install the updated namespace, deployment, conformance,
-behavioral, and publishing Task definitions together: the Job Tasks apply
-the pod labels selected by these policies.
+- `backend-endpoints`: services your MCP server calls.
+- `openapi-endpoints`: only if your OpenAPI spec is hosted outside the MCP
+  server.
+
+Each is a comma-separated list of `IPv4:port` pairs (TCP), for example
+`192.0.2.10:443,192.0.2.11:8443`.
+
+Limitations:
+
+- Only literal IPv4 addresses and TCP ports. Resolve hostnames before the run;
+  the addresses must stay valid for the whole run. Your code can still use
+  hostnames.
+- Endpoints must be outside the cluster. Pods cannot reach other namespaces
+  or the cluster nodes, including the cluster API.
+- Pods cannot use host networking.
+- A missing or empty list allows no external access.
 
 ## Usage
 
