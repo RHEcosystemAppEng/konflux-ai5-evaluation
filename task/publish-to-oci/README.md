@@ -17,8 +17,7 @@ The attached `reports.tar.gz` contains:
 Explicitly excluded, mirroring `aeh-skill-eval`'s split between curated
 evidence and run detail:
 
-- `results/` — raw collected output (mcpchecker logs, job results). Use the
-  PostgreSQL/S3 persistence path if this detail must be durable.
+- `results/` — raw collected output (mcpchecker logs, job results).
 - Job specifications (`mcp-behavioral-eval-job.yaml`, `conformance-eval-job/`)
   and other pipeline internals.
 
