@@ -485,6 +485,7 @@ Install these once:
          matchLabels:
            abevalflow/type: mcp-eval
      egress:
+     # Must match the dns-namespace and dns-port parameters of create-namespace
      - name: pass-dns
        action: Pass
        to:
