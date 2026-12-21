@@ -1,170 +1,59 @@
-# End-to-end usage: a skills-evaluation pipeline
+# Trace an rh-sre evaluation
 
-This walks through how all five tasks in this repo compose together, using
-the exact wiring [agentic-plugins](https://gitlab.cee.redhat.com/ai5-marketplace/agentic-plugins)
-itself uses in its `.tekton/skills-evaluation-push.yaml` /
-`.tekton/skills-evaluation-pull-request.yaml` PipelineRuns -- just with
-`taskRef.resolver: bundles` instead of a `git` resolver pinned at this
-repo's own revision.
+Use the [PR](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/.tekton/rh-sre-pull-request.yaml) and
+[push](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/.tekton/rh-sre-push.yaml) files together. They resolve published
+bundles by digest. Editing a Task on `main` leaves those pins unchanged.
 
-For another catalog, configure `check-pr-label` with its repository URL and
-token Secret. Configure the GitLab repository and script parameters on
-`discover-changed-skills` and `update-registered-shas` for that catalog.
+| Event | `tiers` | What the selected bundle does |
+|---|---|---|
+| Matching pull request targeting `main` | `'1'` | Run Tier 1 without a label lookup. |
+| Matching push to `main` | `auto` | Find the merged PR for this commit and branch. A matching `evaluate` label requests `1,2`. A successful lookup without a match selects `1`. A failed lookup stops the build. |
 
-## The shape of the pipeline
+## Follow the data
 
-```mermaid
-flowchart TD
-    clone[clone-repository] --> checkLabel[check-pr-label]
-    checkLabel --> discover[discover-changed-skills]
-    discover --> evalMatrix["evaluate-skill (Matrix over aeh-skill-eval,\none leg per changed-skills entry)"]
-    evalMatrix --> gateTierA[aggregate-fanout-result\nTEST_OUTPUT_TIER_A, hard gate]
-    evalMatrix --> updateShas[update-registered-shas]
-    updateShas --> emitTierB[aggregate-fanout-result\nTEST_OUTPUT_TIER_B, informational]
+1. `prepare-plugin` emits the package manifest and ordered skill IDs. The
+   [Pipeline](../../pipelines/plugin-component-build/plugin-component-build.yaml)
+   passes `$(tasks.prepare-plugin.results.SCRIPT_OUTPUT_ARRAY[*])` as
+   `changed-skills`. This includes every packaged skill, even for a one-file change.
+2. [aeh-skill-eval](../../task/aeh-skill-eval/README.md) runs one batch in
+   `evaluation-image`. The Pipeline maps `trial-image` to the Task's `aeh-image`.
+   On push, `llm-model` selects the review model. The [submission profiles](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/submissions/rh-sre/cve-validation/eval-control.yaml)
+   define the agent and judge. Leave model overrides unset to preserve them.
+3. Set `persist` to the empty string explicitly in both PipelineRuns. Pipeline
+   2.0.0 defaults to `postgres`. Task 4.0.0 forwards the value to CLI 0.8,
+   which rejects nonempty destinations. OCI attachment uses the built image URL
+   and digest independently. No database, S3 or Compass writer runs in the CLI.
+4. Read `TEST_OUTPUT_TIER_A` and `TEST_OUTPUT_TIER_B` separately.
+   `TEST_OUTPUT` reflects Tier 1. `TEST_OUTPUT_PUBLICATION` covers OCI
+   attachment. The TaskRun's `skill-reports-ARTIFACT_OUTPUTS` locates the archive.
+   Compare `PLUGIN_EVALUATION.evidence_digest` with the bytes of
+   `component-evaluation.json` inside it. [Retrieve and inspect the reports](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/docs/evaluation-pipelines.md#retrieve-the-reports).
+5. Verification binds evidence to the built plugin. Context collection reads
+   Compass. Chains signs build results and Enterprise Contract checks policy.
+   A separately installed [publisher](../../pipelines/compass-publication/compass-publication.yaml)
+   can write facts after verification for opted-in Components. A successful
+   attachment alone says nothing about those writes.
+
+## Check the selector
+
+| Task and mode | Selected inputs | Results |
+|---|---|---|
+| [0.3.0 pin](https://github.com/RHEcosystemAppEng/konflux-ai5-evaluation/blob/8a8d5ac9df34a006004189dea3158cd9a9a73559/task/check-pr-label/check-pr-label.yaml) or [0.4.1 plugin mode](../../task/check-pr-label/README.md#plugin-evaluation-tiers) | `tiers`, `source-url`, `current-sha`, `target-branch`, `label-name` | `tiers` and `should-evaluate` |
+| [0.4.1 generic mode](../../task/check-pr-label/README.md#generic-label-check) | `git-url`, `target-label` and a PR number or revision | `has-label` |
+
+In 0.4.1 a nonempty Task `git-url` **or** `target-label` selects the generic
+mode. Each mode writes only its own results. The Pipeline already maps its
+`git-url` to the Task's `source-url` and consumes `tiers`. Keep that mapping.
+Setting `mirror-source` makes the plugin lookup use only that repository.
+
+At the catalog root, run the following checks with Python 3 and PyYAML.
+
+```sh
+python3 hack/check-plugin-component-build.py
+python3 hack/check-compass-publication.py
 ```
 
-`check-pr-label` is only needed on a push-to-main pipeline (it gates the
-LLM-cost Tier B chain behind a merged MR's label); a pull-request pipeline
-can skip straight to `discover-changed-skills` and pass `should-evaluate:
-"false"` as a static value into the Matrix, so only the always-on Tier A
-checks run pre-merge.
-
-Configure the push pipeline's label gate explicitly. Publish the new
-bundle and pin its digest before switching the consuming pipeline.
-
-```yaml
-- name: check-pr-label
-  runAfter: [clone-repository]
-  taskRef:
-    resolver: bundles
-    params:
-    - {name: name, value: check-pr-label}
-    - {name: bundle, value: quay.io/ecosystem-appeng/konflux-skill-evaluation/check-pr-label:0.1.0}
-    - {name: kind, value: task}
-  params:
-  - {name: git-url, value: https://gitlab.cee.redhat.com/ai5-marketplace/agentic-plugins}
-  - {name: git-revision, value: "$(params.revision)"}
-  - {name: target-label, value: evaluate}
-  - {name: pr-status-is, value: merged}
-  - {name: git-token-secret-name, value: agentic-plugins-gitlab-sa}
-  - {name: git-token-secret-key, value: password}
-```
-
-## 1. Discover what changed
-
-```yaml
-- name: discover-changed-skills
-  runAfter: [clone-repository]
-  taskRef:
-    resolver: bundles
-    params:
-    - {name: name, value: discover-changed-skills}
-    - {name: bundle, value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/discover-changed-skills:0.1.0@sha256:808fe417936820aedfab210a3bc3e0a0e01aaf45696b6a4d99aa7457fe92dcf0"}
-    - {name: kind, value: task}
-  params:
-  - {name: current-sha, value: "$(params.revision)"}
-  workspaces:
-  - {name: source, workspace: orchestrator-workspace}
-```
-
-Leaving `git-clone-url`/`detect-script-path`/`git-token-secret-name` at
-their defaults reproduces agentic-plugins' own behavior exactly; pass
-explicit values to point at your own repository instead.
-
-## 2. Fan out the evaluation
-
-```yaml
-- name: evaluate-skill
-  runAfter: [discover-changed-skills]
-  matrix:
-    params:
-    - name: submission-dir
-      value: $(tasks.discover-changed-skills.results.changed-skills[*])
-  taskRef:
-    resolver: bundles
-    params:
-    - {name: name, value: aeh-skill-eval}
-    - {name: bundle, value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/aeh-skill-eval:0.1.0@sha256:0415374785a418acca32bb45471a80709086f585d040186f2b0be87b5ff5d89c"}
-    - {name: kind, value: task}
-  params:
-  - {name: submission-revision, value: "$(params.revision)"}
-  - {name: source-artifact, value: "$(tasks.clone-repository.results.SOURCE_ARTIFACT)"}
-  - {name: should-evaluate, value: "$(tasks.check-pr-label.results.has-label)"}
-  - {name: changed-skills, value: $(tasks.discover-changed-skills.results.changed-skills[*])}
-  - {name: enable-persistence, value: "true"}
-  workspaces:
-  - {name: source, workspace: shared-workspace}
-```
-
-Every leg always runs Tier A (security/`SKILL.md` scan); Tier B (the LLM
-chain) only runs when `should-evaluate` AND that leg's own membership in
-`changed-skills` are both true -- see
-[task/aeh-skill-eval/README.md](../../task/aeh-skill-eval/README.md).
-
-## 3. Gate on Tier A, hard
-
-```yaml
-- name: gate-tier-a-results
-  runAfter: [evaluate-skill]
-  taskRef:
-    resolver: bundles
-    params:
-    - {name: name, value: aggregate-fanout-result}
-    - {name: bundle, value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/aggregate-fanout-result:0.1.0@sha256:bc68d175c2a61dc5c90f5cd578bae824932376adace7349c782fab1dad883649"}
-    - {name: kind, value: task}
-  params:
-  - {name: SOURCE_ARTIFACT, value: "$(tasks.clone-repository.results.SOURCE_ARTIFACT)"}
-  - {name: changed-skills, value: $(tasks.discover-changed-skills.results.changed-skills[*])}
-  - {name: eval-outcomes, value: $(tasks.evaluate-skill.results.TEST_OUTPUT_TIER_A[*])}
-  - {name: fail-on-non-success, value: "true"}
-```
-
-## 4. Bump registered SHAs, then report Tier B informationally
-
-```yaml
-- name: update-registered-shas
-  runAfter: [evaluate-skill]
-  taskRef:
-    resolver: bundles
-    params:
-    - {name: name, value: update-registered-shas}
-    - {name: bundle, value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/update-registered-shas:0.1.0@sha256:de91b167f45481b8de74641e5abeeb82f2c7cb16f602ee6bcddfa8ff496ad316"}
-    - {name: kind, value: task}
-  params:
-  - {name: current-sha, value: "$(params.revision)"}
-  - {name: should-evaluate, value: "$(tasks.check-pr-label.results.has-label)"}
-  - {name: changed-skills, value: $(tasks.discover-changed-skills.results.changed-skills[*])}
-  - {name: eval-outcomes, value: $(tasks.evaluate-skill.results.TEST_OUTPUT_TIER_B[*])}
-  workspaces:
-  - {name: source, workspace: orchestrator-workspace}
-
-- name: emit-eval-result
-  runAfter: [update-registered-shas]
-  taskRef:
-    resolver: bundles
-    params:
-    - {name: name, value: aggregate-fanout-result}
-    - {name: bundle, value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/aggregate-fanout-result:0.1.0@sha256:bc68d175c2a61dc5c90f5cd578bae824932376adace7349c782fab1dad883649"}
-    - {name: kind, value: task}
-  params:
-  - {name: SOURCE_ARTIFACT, value: "$(tasks.clone-repository.results.SOURCE_ARTIFACT)"}
-  - {name: should-evaluate, value: "$(tasks.check-pr-label.results.has-label)"}
-  - {name: changed-skills, value: $(tasks.discover-changed-skills.results.changed-skills[*])}
-  - {name: eval-outcomes, value: $(tasks.evaluate-skill.results.TEST_OUTPUT_TIER_B[*])}
-  # fail-on-non-success left at its default "false" -- informational only
-```
-
-## Secrets and workspaces this whole pipeline needs
-
-Beyond each task's own Secrets table (see each `task/*/README.md`), the
-*calling* pipeline needs:
-
-- A `git-auth` workspace Secret for Konflux's own `git-clone-oci-ta` step
-  (unrelated to this repo's tasks -- standard Konflux build-pipeline
-  plumbing).
-- A `shared-workspace` PVC-backed workspace shared by every `evaluate-skill`
-  Matrix leg.
-- An `orchestrator-workspace` PVC-backed workspace, kept separate from
-  `shared-workspace` so the single bookkeeping clone
-  (`discover-changed-skills`/`update-registered-shas`) never collides with
-  the matrix legs' own per-leg scratch directories.
+These checks cover the source interfaces. [Inspect the published bundle](../build-and-update.md#test-a-konflux-selector-bundle)
+before changing the consumer. An explicit Tier 1 run verifies resolution and
+result wiring. To test `auto`, use known merged revisions with and without
+`evaluate` and check `EVALUATION_TIERS` for `1,2` and `1` respectively.

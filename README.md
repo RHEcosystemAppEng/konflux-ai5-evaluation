@@ -7,15 +7,18 @@ Contract integration scenarios, policies, and managed release wiring.
 Task layout, versioning, linting, and integration tests follow `task-repo-shared-ci`.
 [Shared CI setup](SHARED-CI.md)
 
-
 ## Start with the job you need to do
 
 | Job | Guide |
 |---|---|
-| Onboard a plugin or author a Tier 2 submission | [Plugin owner guide](https://gitlab.cee.redhat.com/ai5-marketplace/agentic-plugins/-/blob/per-plugin-componnent/docs/native-plugin-publication.md) |
-| Connect a plugin build to the catalog | [Consumer wiring](docs/onboarding.md) |
+| Onboard a plugin or author a Tier 2 submission | [Plugin owner guide](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/docs/native-plugin-publication.md) |
+| Connect a plugin build to the catalog | [Consumer wiring](docs/onboarding.md) and [rh-sre walkthrough](docs/examples/skills-evaluation-usage.md) |
 | Build or update an evaluator image or Task bundle | [Build and roll out a bundle](docs/build-and-update.md) |
 | Diagnose an EC denial or run a release | [Managed operator runbook](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/RUNBOOK.md) |
+
+The catalog lives on `RHEcosystemAppEng/konflux-ai5-evaluation`, branch `main`.
+The [evaluator](https://github.com/RHEcosystemAppEng/agentic_eval_flow/blob/skill-evaluator/Docs/konflux-integration-guide.md) lives on `skill-evaluator`.
+Use the consumer's pinned digests to reproduce an existing build.
 
 ## Build Pipeline
 
@@ -30,20 +33,21 @@ Pull requests targeting `main` build a temporary bundle tagged `on-pr-<sha>`.
 Pushes to `main` that change the Pipeline or its publish configuration publish
 a bundle tagged with the commit SHA. Pin that bundle's digest in consumers.
 
-Automatic tier selection uses the `tiers` result of `check-pr-label`.
-The rh-sre and Telco examples pin 0.3.0. Versions 0.4.0 and later support that
-tier selector and the generic label check. Both consumers keep their existing
-Task name and inputs when updating the bundle digest.
-[Check the bundle interface](docs/build-and-update.md#inspect-a-consumers-bundles). With
-`tiers: auto`, the Pipeline looks up labels in the repository specified by
-`git-url`. Set the optional `mirror-source` to the repository URL where the
-PRs or MRs are merged when building from a mirror. Only that repository is
-queried for labels. GitHub.com and GitLab are supported in either direction.
-Mirrors must preserve the upstream merge commit SHA and target branch.
+Automatic tier selection reads the `tiers` result of `check-pr-label`.
+The [rh-sre invocation](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/.tekton/rh-sre-push.yaml) pins 0.3.0. The
+[0.4.1 Task](task/check-pr-label/README.md) supports the same inputs as well
+as a separate generic label check. The Pipeline maps its `git-url` to
+`source-url` on the Task. For a mirror, use `mirror-source` to query only
+the upstream where requests are merged. Preserve the merge SHA and target branch.
+[Verify a candidate bundle](docs/build-and-update.md#test-a-konflux-selector-bundle).
+
+For CLI 0.8, pass an empty `persist` in both PipelineRuns. Pipeline 2.0.0
+defaults to `postgres`, which this runner rejects. The build attaches an
+OCI archive and emits results for Chains independently of this setting.
 
 ## Compass publication
 
-The [Compass publication PipelineRun](pipelines/compass-publication/compass-publication.yaml)
+When configured, the [Compass publication PipelineRun](pipelines/compass-publication/compass-publication.yaml)
 verifies the push Snapshot's build evidence and publishes the evaluator's facts.
 Its workspace passes the Conforma report to the publisher. The
 `pipeline-compass-publication` Component uses the same Tekton bundle builder
@@ -54,7 +58,7 @@ from its digest-pinned bundle with `resourceKind: pipelinerun`.
 
 | Task | Version | Responsibility |
 |---|---|---|
-| [aeh-skill-eval](task/aeh-skill-eval/README.md) | 4.0.0 | Evaluate the package, emit schema-2 signed scores and attach complete reports |
+| [aeh-skill-eval](task/aeh-skill-eval/README.md) | 4.0.0 | Evaluate the package, emit schema-2 scores for Chains and attach complete reports |
 | [verify-plugin-evidence](task/verify-plugin-evidence/README.md) | 1.0.0 | Bind actual image, package inventory, report hashes and score evidence |
 | [collect-plugin-context](task/collect-plugin-context/README.md) | 1.0.0 | Collect ownership, lifecycle and requested Compass observations |
 | [check-pr-label](task/check-pr-label/README.md) | 0.4.1 | Check a PR or MR for a label, or resolve plugin evaluation tiers. |
@@ -72,7 +76,7 @@ from its digest-pinned bundle with `resourceKind: pipelinerun`.
 | [publish-to-oci](task/publish-to-oci/README.md) | 0.1.0 | Attaches MCP evaluation facts and reports to the built image as an OCI referrer, with a best-effort `summary.json` |
 | [teardown-namespace](task/teardown-namespace/README.md) | 0.1.0 | Deletes the ephemeral evaluation namespace (`finally` block) |
 
-Tier 1 is always selected. The label is not required for redhat-only. Missing
+The rh-sre example always selects Tier 1. The label is not required for redhat-only. Missing
 behavior stays unavailable. Task success records evidence collection/execution;
 it does not grant market eligibility. Tekton Chains includes the declared results
 in signed image provenance. Native EC checks approved producers and every skill.
@@ -84,7 +88,7 @@ Preparation uses the official Konflux `run-script-oci-ta` Task and the approved
 `plugin-pipeline` tools image. The build Pipeline owns the command and result
 wiring.
 
-`publish-to-compass` creates a temporary ConfigMap on the target cluster to
+The separate MCP Task `publish-to-compass` creates a temporary ConfigMap on the target cluster to
 mount generated fact files into its publishing Job. The task deletes that
 ConfigMap after the Job finishes.
 

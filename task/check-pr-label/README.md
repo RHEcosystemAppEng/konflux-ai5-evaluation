@@ -11,7 +11,9 @@ label, and result references.
 
 The Task selects the generic interface when `git-url` or `target-label` is
 supplied. Plugin Pipelines pass `source-url` and optionally `mirror-source`.
-Each interface writes its own results.
+Each interface writes its own results. The [plugin Pipeline](../../pipelines/plugin-component-build/plugin-component-build.yaml)
+maps its `git-url` to Task `source-url`. Leave the Task's `git-url` and
+`target-label` empty for that path. [Test a Konflux PR bundle](../../docs/build-and-update.md#test-a-konflux-selector-bundle).
 
 ## Generic label check
 
@@ -31,7 +33,7 @@ and `pr-status-is: merged`.
 | pr-number | Repository-scoped GitHub PR number or GitLab MR IID | `""` | false |
 | target-label | Label to look for | | true |
 | pr-status-is | Commit lookup only: `open`, `merged`, `closed`, or empty for any status. | `""` | false |
-| git-token-secret-name | Secret containing the Git access token | `git-secret` | false |
+| git-token-secret-name | The default selects `git-secret` for generic lookup and `agentic-plugins-gitlab-sa` for GitLab tier selection. | `check-pr-label-default` | false |
 | git-token-secret-key | Key containing the token in that Secret | `password` | false |
 
 ## Results
@@ -168,7 +170,7 @@ without a new relevant merge, use an explicit `tiers=1,2` build for the selected
 Component and immutable revision. Rechecking ITS evidence alone does not run
 missing trials.
 
-To update a plugin build, set `label-task-bundle` to the new digest-qualified
+For a durable rollout, set `label-task-bundle` to the new digest-qualified
 `check-pr-label` bundle in both PipelineRuns. Keep your existing Pipeline
 bundle, selector input names, and `evaluate` label.
 [Bundle rollout](../../docs/build-and-update.md#4-roll-out-and-verify-a-build)

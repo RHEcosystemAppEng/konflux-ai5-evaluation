@@ -14,13 +14,70 @@ tkn bundle list "$EVAL_BUNDLE" task aeh-skill-eval -o yaml
 yq -r '.spec.params[] | select(.name == "evaluation-image" or .name == "trial-image" or .name == "tools-image" or .name == "evidence-image") | [.name, .value] | @tsv' "$PUSH_MANIFEST"
 ```
 
-Check the embedded Task's `metadata.labels["app.kubernetes.io/version"]`, parameters, steps and results. Repeat for the PR manifest. The Telco reference resolves `plugin-component-build` 2.0.0, `aeh-skill-eval` 4.0.0, `check-pr-label` 0.3.0, `verify-plugin-evidence` 1.0.0 and `collect-plugin-context` 1.0.0. The Pipeline maps `trial-image` to the evaluator's `aeh-image`. The cited Telco and rh-sre revisions pass v5.2 runner and trial images in both events. [Verified runtime pins](onboarding.md#1-inspect-the-actual-consumer)
+Check the embedded Task's version, parameters, steps and results. Repeat for the
+PR manifest. The [rh-sre example](onboarding.md#1-inspect-the-actual-consumer)
+uses `plugin-component-build` 2.0.0, `aeh-skill-eval` 4.0.0, `check-pr-label`
+0.3.0, `verify-plugin-evidence` 1.0.0 and `collect-plugin-context` 1.0.0.
+The Pipeline maps `trial-image` to `aeh-image`. The [evaluator runbook](https://github.com/RHEcosystemAppEng/agentic_eval_flow/blob/skill-evaluator/Docs/images.md)
+explains how to check the runtime pair.
 
-The shared build Pipeline and optional Compass publication PipelineRun come from separate bundles. For the `rh-sre` scenario, set `PUBLISHER_BUNDLE` to the full `bundle` in its `spec.resolverRef.params`. Run `tkn bundle list "$PUBLISHER_BUNDLE" -o yaml` to display the `compass-publication` PipelineRun. Keep the enclosing bundle references when updating just one Task. [Reference push scenario](https://gitlab.cee.redhat.com/ai5-marketplace/agentic-plugins/-/blob/per-plugin-componnent/konflux/rh-sre-compass-publication.yaml)
+The [optional Compass publisher](../pipelines/compass-publication/compass-publication.yaml)
+uses a separate PipelineRun bundle. If installed, read its `bundle` from the
+IntegrationTestScenario's `spec.resolverRef.params`. Inspect that reference with
+`tkn bundle list "$PUBLISHER_BUNDLE" -o yaml`. The GitHub example omits this scenario.
+
+## Test a Konflux selector bundle
+
+The [PR build](../.tekton/task-check-pr-label-pull-request.yaml) targets `main`
+and watches `task/check-pr-label/` and its own PipelineRun file. The output is
+an OCI Tekton Task bundle tagged `on-pr-<revision>`. The PR definition requests
+a five-day lifetime. Treat the bundle as temporary. Use the successful
+`task-check-pr-label` build's full source SHA and compare its `IMAGE_DIGEST`
+with the registry result. A change only to a top-level guide may skip this build.
+
+From the catalog root with the reviewed PR head checked out, run the following
+after the build succeeds. It reads Quay and leaves the consumer untouched.
+
+```sh
+(
+  set -eu
+  REVISION=$(git rev-parse HEAD)
+  REPO=quay.io/redhat-user-workloads/ai5-marketplace-tenant/task-check-pr-label
+  TAG="$REPO:on-pr-$REVISION"
+  DIGEST=$(skopeo inspect --format '{{.Digest}}' "docker://$TAG")
+  BUNDLE="$TAG@$DIGEST"
+  TASK=$(mktemp)
+  tkn bundle list "$BUNDLE" task check-pr-label -o yaml > "$TASK"
+  yq -er '.metadata.labels["app.kubernetes.io/version"]' "$TASK"
+  yq -er '.spec.results[].name' "$TASK"
+  echo "$BUNDLE"
+)
+```
+
+For 0.4.1 expect `has-label`, `should-evaluate` and `tiers` in the definition.
+[Only one interface runs](../task/check-pr-label/README.md) for a given input set.
+
+1. Have the policy owner check the exact tag and digest in the applicable
+   `trusted_tasks` entries. A previous tag or an identical version string
+   does not grant this approval.
+2. To test the candidate in rh-sre, change only `label-task-bundle` in
+   `.tekton/rh-sre-pull-request.yaml` on the source PR. Keep the push
+   definition on the approved stable pin. Check the resolved TaskRun and
+   `EVALUATION_TIERS=1`. A passing Tier 1 PR skips the GitHub API lookup.
+3. Exercise `auto` in a test run with known merged revisions, with and without
+   `evaluate`. Confirm `1,2` and `1` respectively. Check EC feedback separately.
+4. Restore the stable PR pin before merging the consumer, or wait for the
+   catalog [push to main](../.tekton/task-check-pr-label-push.yaml).
+   Read the new push build's `IMAGE_URL` and `IMAGE_DIGEST`, obtain approval
+   for that reference and update both consumer files. The merged revision
+   and digest can differ from the PR build.
 
 ## 1. Request a runtime image when the framework changes
 
-For a CLI, scanner or report change, request an `evaluation-image` runner from the framework team. For a change inside workload pods, request a `trial-image`. The team can release either image independently. Ask for the framework source revision, the complete `repository:tag@sha256:…` reference for each changed image, the installed CLI version, and a matching local `abeval` executable for `ABEVAL_TEST_CLI` in step 2. The framework team owns the build, smoke test, registry push and digest readback. [Framework image procedure](https://github.com/RHEcosystemAppEng/agentic_eval_flow/blob/per-plugin-componnent/Docs/images.md)
+For CLI, scanner or report changes, review `evaluation-image`. For changes
+inside workload pods, review `trial-image`. Check both when the shared AEH
+patch changes. Ask for each build's source revision, digest-qualified image
+and CLI or AEH version. Follow the [framework image procedure](https://github.com/RHEcosystemAppEng/agentic_eval_flow/blob/skill-evaluator/Docs/images.md).
 
 ## 2. Change and test a catalog Task
 
@@ -33,9 +90,14 @@ python3 hack/versioning.py check --base-ref origin/main
 
 For a committed change, use the target branch's pre-change commit in `--base-ref` so the checker sees the difference. Check the test results, lint output, Task checks and version report. Compare failures with the base revision. The `-k` option runs independent Make checks even when lint fails.
 
-When migrating a 3.1.0 consumer to 4.0.0, remove the evaluator's `compass-secret` and `compass-token-key` inputs and remove `compass` from `persist`. Set up the separate push publication scenario if the consumer needs to write Compass facts. The `collect-plugin-context` Task still uses its own Compass read credential. [Evaluator Task reference](../task/aeh-skill-eval/README.md)
+When moving from Task 3.1.0 to 4.0.0, drop the evaluator's `compass-secret`
+and `compass-token-key` inputs. For CLI 0.8, pass an empty `persist` on
+both events. The context collector keeps its own read credential. See the
+[evaluator Task reference](../task/aeh-skill-eval/README.md).
 
 ## 3. Publish one reviewed Task and verify its digest
+
+Use this manual path only for a separately managed registry. The [Konflux selector build](#test-a-konflux-selector-bundle) already publishes its own bundle.
 
 The catalog publisher reads the YAML currently on disk and pushes immediately. Start from the reviewed revision and use registry credentials with push access, `tkn` 0.31 or newer, Mike Farah `yq` and `skopeo`. Set `TASK_REGISTRY` to your approved registry namespace and `TASK_NAME` to the Task you reviewed. A blank `TASKS` argument selects every Task.
 
@@ -53,12 +115,22 @@ Expect `Pushed: <registry>/<task>:<version>@sha256:…` and the intended Task na
 
 ## 4. Roll out and verify a build
 
-1. Give the managed policy team the old and new digest-qualified references, affected consumer, Task version and any input or result changes. Have them verify that the producer profile covers the intended build. Set the producer profile’s `tools_image` for preparation and its `evidence_image` when verification uses a separate image. If the profile omits `evidence_image`, the renderer uses `tools_image` for both. Telco specifies separate digests. Put push-specific gateway, advisory review model, CA and mirror settings in `push_evaluation_params`. Set the Tier 2 trial and judge models and reasoning effort in the submission arms. Check the generated PR and push manifests before promotion. [Managed runbook](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/RUNBOOK.md)
-2. With the developer-tenant operator and plugin owner, update the corresponding input in both consumer PipelineRuns. Use `evaluation-task-bundle` for `aeh-skill-eval`, `label-task-bundle` for the tier selector, `verify-task-bundle` for `verify-plugin-evidence` or `compass-task-bundle` for `collect-plugin-context`. The upstream preparation Task uses its own `prepare-task-bundle`. An image-only update sets `evaluation-image` or `trial-image` as applicable. For `check-pr-label` 0.4.1, both interfaces can adopt by updating the Task bundle digest. For generic commit lookups, verify the status filter as part of the rollout. Keep the Component identity, SCM settings and credentials scoped to this consumer. [Task documentation](../task/check-pr-label/README.md#generic-label-check)
-3. Inspect the PR build and then a push build. Check the selected tiers, complete skill inventory, `PLUGIN_EVALUATION` and report reference, `PLUGIN_VERIFICATION`, `COMPASS_CONTEXT` and resulting Snapshot. Confirm EC accepts evidence from the new producer before using the Snapshot for a release. For `rh-sre`, the optional push scenario handles Compass fact publication using the installed scenario, policy and publisher reference. [Observe a build](onboarding.md#3-observe-the-first-run) · [Reference Compass scenario](https://gitlab.cee.redhat.com/ai5-marketplace/agentic-plugins/-/blob/per-plugin-componnent/konflux/rh-sre-compass-publication.yaml)
+1. Review the old and new digest-qualified references with the managed team.
+   Check producer approvals, including `tools_image` and `evidence_image`.
+   Keep gateway, review, CA and mirror settings specific to the consumer.
+   Follow the [internal runbook](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/RUNBOOK.md) to compare both invocations.
+2. For durable releases, update the applicable parameter in both files.
+   Use `evaluation-task-bundle`, `label-task-bundle`, `verify-task-bundle` or
+   `compass-task-bundle` for the corresponding Task. Keep `prepare-task-bundle`
+   independent. An image-only change updates `evaluation-image` or `trial-image`.
+   For generic 0.4.1 callers, check [status filtering](../task/check-pr-label/README.md#generic-label-check).
+3. [Observe the PR and push](onboarding.md#3-observe-the-first-run). Confirm
+   the selected tiers, inventory, `PLUGIN_EVALUATION`, archive receipt,
+   `PLUGIN_VERIFICATION` and `COMPASS_CONTEXT`. Review EC feedback for the
+   new Snapshot. Check any separately installed publisher's receipt.
 
 | Symptom | Next check |
 |---|---|
 | Push or readback fails | Verify registry access, registry namespace, Task name and version label. Compare the pushed digest with the pullspec in both consumer manifests. |
-| Tekton rejects a parameter or `persist=compass` | Read the pinned Pipeline and Task bundle interfaces. For the 4.0.0 evaluator, remove direct Compass persistence and both evaluator token inputs. Confirm an installed post-build scenario and its write credential with the tenant owner. |
+| Parameter error or rejected `persist` | Read the pinned Pipeline and Task bundle interfaces. With CLI 0.8, set `persist` to an empty string. Remove legacy evaluator Compass inputs. Confirm an installed post-build scenario and its write credential with the tenant owner. |
 | A new runtime or evidence producer is denied by EC | Give the managed team the Snapshot, image digest, actual PR/push producer pins and EC failure. Compare the allowed producer's fields with the signed TaskRun evidence. To roll back, restore the previously accepted immutable references and build a fresh Snapshot. |
