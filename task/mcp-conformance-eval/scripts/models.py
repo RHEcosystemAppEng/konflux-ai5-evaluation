@@ -1,15 +1,43 @@
-"""Build findings and write result files for the conformance probe."""
+"""Check outcomes and result files for MCP conformance evaluation."""
 
 from __future__ import annotations
 
 import json
 import logging
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .types import CheckOutcome
-
 logger = logging.getLogger(__name__)
+
+STATUS_PASS = "pass"
+STATUS_FAIL = "fail"
+STATUS_NOT_EVALUATED = "not_evaluated"
+VALID_STATUSES = (STATUS_PASS, STATUS_FAIL, STATUS_NOT_EVALUATED)
+
+
+@dataclass
+class CheckOutcome:
+    """Result of a single conformance evaluation check."""
+
+    check: str
+    status: str
+    reason: str = ""
+    source: str = "probe"
+    findings: list[dict[str, Any]] = field(default_factory=list)
+
+    def __post_init__(self) -> None:
+        if self.status not in VALID_STATUSES:
+            raise ValueError(f"invalid status {self.status!r}; expected one of {VALID_STATUSES}")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "check": self.check,
+            "status": self.status,
+            "source": self.source,
+            "reason": self.reason,
+            "findings": self.findings,
+        }
 
 
 def make_finding(*, severity: str, message: str, rule_id: str) -> dict[str, Any]:

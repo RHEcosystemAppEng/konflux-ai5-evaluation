@@ -7,7 +7,7 @@ allow-list. Emits license-scan.json for LicenseGate. Transitive/dependency
 license scanning is out of scope for static evaluation.
 
 Usage:
-    python -m scripts.scanners.static_eval_license_scan <target_dir> --reports-dir <dir> \
+    python -m mcp_static_eval.scripts.scanners.static_eval_license_scan <target_dir> --reports-dir <dir> \
         [--allow apache-2.0 --allow mit ...]
 """
 
@@ -21,7 +21,6 @@ from pathlib import Path
 
 from .helpers import make_finding, run_tool, write_scan
 
-logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
 
 SCAN_FILENAME = "license-scan.json"
@@ -79,7 +78,8 @@ def evaluate_licenses(
     ]
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     parser = argparse.ArgumentParser(description="MCP static evaluation license scan (licensee)")
     parser.add_argument("target_dir", type=Path, help="MCP server repo to scan")
     parser.add_argument(
@@ -95,7 +95,7 @@ def main() -> int:
         metavar="SPDX_ID",
         help="Approved SPDX id (repeatable). Defaults to DEFAULT_ALLOWED_LICENSES.",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if not args.target_dir.is_dir():
         logger.error("Not a directory: %s", args.target_dir)
