@@ -56,7 +56,7 @@ spec:
       description: Target-cluster Secret with ca.crt for the DB Route. An empty name uses system trust.
     - name: secrets-namespace
       type: string
-      default: default
+      default: "mcp-eval-secrets"
       description: Namespace of the maintainer-owned Secrets on the target cluster.
     - name: job-timeout
       type: string

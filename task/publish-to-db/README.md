@@ -55,7 +55,7 @@ fact. If `publish-to-compass` ran in dry-run mode, the fact stayed local.
 | namespace-name | Ephemeral namespace for the writer Job on the target cluster | | true |
 | database-secret | Target-cluster Secret containing the database connection | `mcp-eval-db` | false |
 | ca-secret | Target-cluster Secret containing the DB Route certificate or issuing CA. Use an empty name for system trust. | `mcp-eval-db-ca` | false |
-| secrets-namespace | Namespace containing the database and CA Secrets on the target cluster | `default` | false |
+| secrets-namespace | Namespace containing the database and CA Secrets on the target cluster | `mcp-eval-secrets` | false |
 | job-timeout | Timeout in seconds for the writer Job | `300` | false |
 
 ## Results
