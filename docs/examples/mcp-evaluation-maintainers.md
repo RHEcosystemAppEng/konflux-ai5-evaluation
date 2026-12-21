@@ -489,7 +489,11 @@ For each MCP server:
      (`{{repo_name}}` in the Konflux build pipeline). The evaluation tasks call it
      `component-name`.
    - `ORG`: the organization that owns the MCP server's repository. It is
-     recorded on the ServiceAccount to tell apart servers with the same name.
+     recorded on the ServiceAccount.
+
+   Server names must be unique on the cluster. If the name is taken, the
+   snippet stops without creating anything; onboard the server under another
+   name and have its owners pass that name as `component-name`.
    - `API_URL`: the target cluster API URL (`oc whoami --show-server`).
 
    ```bash
@@ -500,13 +504,11 @@ For each MCP server:
    SA=mcp-eval-${SERVER}-sa
    KC=mcp-eval-${SERVER}.kubeconfig
 
-   # Warn if this server is already onboarded
+   # Stop if the name is taken, so the kubeconfig never uses another server's identity
    if oc get sa ${SA} -n mcp-eval >/dev/null 2>&1; then
      OWNER=$(oc get sa ${SA} -n mcp-eval -o jsonpath='{.metadata.annotations.abevalflow/org}')
-     echo "WARNING: MCP server '${SERVER}' is already onboarded for organization '${OWNER}'." >&2
-   fi
-
-   oc create -f - <<EOF
+     echo "ERROR: MCP server '${SERVER}' is already onboarded for organization '${OWNER}'." >&2
+   elif oc create -f - <<EOF
    apiVersion: v1
    kind: ServiceAccount
    metadata:
@@ -530,27 +532,28 @@ For each MCP server:
        kubernetes.io/service-account.name: ${SA}
    type: kubernetes.io/service-account-token
    EOF
+   then
+     # Wait up to 60 seconds for the token to be filled in
+     for _ in $(seq 60); do
+       TOKEN=$(oc get secret ${SA}-token -n mcp-eval \
+         -o jsonpath='{.data.token}' | base64 -d)
+       [ -n "$TOKEN" ] && break
+       sleep 1
+     done
+     if [ -n "$TOKEN" ]; then
+       # Save the cluster CA certificate
+       oc get secret ${SA}-token -n mcp-eval \
+         -o jsonpath='{.data.ca\.crt}' | base64 -d > ca.crt
 
-   # Wait up to 60 seconds for the token to be filled in
-   for _ in $(seq 60); do
-     TOKEN=$(oc get secret ${SA}-token -n mcp-eval \
-       -o jsonpath='{.data.token}' | base64 -d)
-     [ -n "$TOKEN" ] && break
-     sleep 1
-   done
-   if [ -n "$TOKEN" ]; then
-     # Save the cluster CA certificate
-     oc get secret ${SA}-token -n mcp-eval \
-       -o jsonpath='{.data.ca\.crt}' | base64 -d > ca.crt
-
-     oc config --kubeconfig="$KC" set-cluster "$CLUSTER_NAME" --server="$API_URL" \
-       --certificate-authority=ca.crt --embed-certs=true
-     oc config --kubeconfig="$KC" set-credentials "$SA" --token="$TOKEN"
-     oc config --kubeconfig="$KC" set-context "$CLUSTER_NAME" --cluster="$CLUSTER_NAME" \
-       --user="$SA" --namespace=default
-     oc config --kubeconfig="$KC" use-context "$CLUSTER_NAME"
-   else
-     echo "ERROR: token not generated for ${SA}" >&2
+       oc config --kubeconfig="$KC" set-cluster "$CLUSTER_NAME" --server="$API_URL" \
+         --certificate-authority=ca.crt --embed-certs=true
+       oc config --kubeconfig="$KC" set-credentials "$SA" --token="$TOKEN"
+       oc config --kubeconfig="$KC" set-context "$CLUSTER_NAME" --cluster="$CLUSTER_NAME" \
+         --user="$SA" --namespace=default
+       oc config --kubeconfig="$KC" use-context "$CLUSTER_NAME"
+     else
+       echo "ERROR: token not generated for ${SA}" >&2
+     fi
    fi
    ```
 
