@@ -15,7 +15,7 @@ still honors a committed ``.semgrepignore``, so its mere presence is flagged as 
 high-severity finding - which fails a blocking gate - rather than being trusted.
 
 Usage:
-    python -m scripts.scanners.static_eval_no_user_code_scan <target_dir> --reports-dir <dir>
+    python -m mcp_static_eval.scripts.scanners.static_eval_no_user_code_scan <target_dir> --reports-dir <dir>
 """
 
 from __future__ import annotations
@@ -28,7 +28,6 @@ from pathlib import Path
 
 from .helpers import make_finding, run_tool, write_scan
 
-logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
 
 SCAN_FILENAME = "no-user-code-scan.json"
@@ -90,34 +89,16 @@ def normalize(semgrep_results: list[dict]) -> list[dict]:
     return findings
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description="MCP static evaluation no-user-code-execution scan (semgrep)")
-    parser.add_argument("target_dir", type=Path, help="MCP server repo to scan")
-    parser.add_argument(
-        "--reports-dir",
-        type=Path,
-        required=True,
-        help="Directory to write no-user-code-scan.json into",
-    )
-    args = parser.parse_args()
-
-    if not args.target_dir.is_dir():
-        logger.error("Not a directory: %s", args.target_dir)
-        return 1
-    if not RULES_PATH.is_file():
-        logger.error("Ruleset missing: %s", RULES_PATH)
-        return 1
-
-    scan_path = args.reports_dir / SCAN_FILENAME
-
+def _semgrepignore_findings(target_dir: Path) -> list[dict]:
+    """Find submission-supplied ignore files."""
     # semgrep honors a committed .semgrepignore, which could silently drop files
     # from the scan. We cannot disable that per-file, so flag its presence as a
     # high-severity finding (a blocking gate then fails rather than over-passing on
     # a scan the submission narrowed).
     findings: list[dict] = []
-    for ignore in sorted(args.target_dir.rglob(".semgrepignore")):
+    for ignore in sorted(target_dir.rglob(".semgrepignore")):
         if ignore.is_file():
-            rel = ignore.relative_to(args.target_dir)
+            rel = ignore.relative_to(target_dir)
             findings.append(
                 make_finding(
                     severity="high",
@@ -129,6 +110,51 @@ def main() -> int:
                     file_path=str(rel),
                 )
             )
+    return findings
+
+
+def _uncovered_language_finding(coverage: dict) -> dict | None:
+    """Flag a non-empty artifact when the ruleset scanned none of its files."""
+    if coverage["files_scanned"] != 0 or coverage["target_files_total"] <= 0:
+        return None
+
+    # Zero files scanned in a non-empty artifact means it is written in a language
+    # the ruleset does not cover, so a zero-finding result proves nothing. Fail
+    # closed: emit a HIGH finding instead of granting a silent PASS that bypasses
+    # the no-user-code control.
+    return make_finding(
+        severity="high",
+        message=(
+            f"semgrep scanned 0 files in a covered language (artifact has "
+            f"{coverage['target_files_total']} files); the no-user-code ruleset covers "
+            "Python/JS/TS/Go/Java only, so execution of user-provided code could not be "
+            "verified. Add rules for the server's language."
+        ),
+        rule_id="no-user-code-uncovered-language",
+    )
+
+
+def main(argv: list[str] | None = None) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
+    parser = argparse.ArgumentParser(description="MCP static evaluation no-user-code-execution scan (semgrep)")
+    parser.add_argument("target_dir", type=Path, help="MCP server repo to scan")
+    parser.add_argument(
+        "--reports-dir",
+        type=Path,
+        required=True,
+        help="Directory to write no-user-code-scan.json into",
+    )
+    args = parser.parse_args(argv)
+
+    if not args.target_dir.is_dir():
+        logger.error("Not a directory: %s", args.target_dir)
+        return 1
+    if not RULES_PATH.is_file():
+        logger.error("Ruleset missing: %s", RULES_PATH)
+        return 1
+
+    scan_path = args.reports_dir / SCAN_FILENAME
+    findings = _semgrepignore_findings(args.target_dir)
 
     result = run_tool(
         [
@@ -160,28 +186,14 @@ def main() -> int:
     findings += normalize(data.get("results", []))
     coverage = coverage_summary(args.target_dir, data.get("paths", {}).get("scanned", []))
 
-    if coverage["files_scanned"] == 0 and coverage["target_files_total"] > 0:
-        # Zero files scanned in a non-empty artifact means it is written in a language
-        # the ruleset does not cover, so a zero-finding result proves nothing. Fail
-        # closed: emit a HIGH finding instead of granting a silent PASS that bypasses
-        # the no-user-code control.
+    uncovered = _uncovered_language_finding(coverage)
+    if uncovered is not None:
         logger.warning(
             "no-user-code: semgrep scanned 0 files in a covered language (%d files in artifact); "
             "flagging - cannot verify the server avoids user-code execution",
             coverage["target_files_total"],
         )
-        findings.append(
-            make_finding(
-                severity="high",
-                message=(
-                    f"semgrep scanned 0 files in a covered language (artifact has "
-                    f"{coverage['target_files_total']} files); the no-user-code ruleset covers "
-                    "Python/JS/TS/Go/Java only, so execution of user-provided code could not be "
-                    "verified. Add rules for the server's language."
-                ),
-                rule_id="no-user-code-uncovered-language",
-            )
-        )
+        findings.append(uncovered)
     else:
         logger.info(
             "No-user-code scan complete: %d finding(s); scanned %d/%d files (%s)",

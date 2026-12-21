@@ -17,7 +17,7 @@ probes as a Kubernetes Job on the target cluster.
 | job-timeout | Timeout for probe Job (seconds) | `300` | false |
 | openapi-url | Explicit OpenAPI contract URL | `""` | false |
 | mcp-path | URL path suffix for MCP Streamable HTTP endpoint | `/mcp` | false |
-| job-template | Path to the Kubernetes Job template, relative to the task directory or absolute | `templates/mcp-conformance-eval-job.yaml` | false |
+| job-template | Relative path to the Kubernetes Job template (from task directory) | `templates/mcp-conformance-eval-job.yaml` | false |
 | pipeline-run-id | Pipeline run ID for unique job naming; task run UID used if empty | `""` | false |
 
 ## Results

@@ -6,13 +6,12 @@
 # Layers on top of the agent-eval-harness base image which provides:
 #   - shared abevalflow library (gates, schemas, observability, reports)
 #   - Python 3.12, Node.js, npm, git, tar
-#   - pyyaml (pip)
+#   - pyyaml, pydantic, httpx, jsonschema
 #
 # This image adds:
 #   - Helm CLI for MCP server deployment
 #   - mcpchecker binary (from mcpchecker-runner)
 #   - scanning tools: gitleaks, semgrep, licensee
-#   - extra Python deps: pydantic, httpx, jsonschema
 #   - envsubst for runtime MCP_URL injection
 #   - MCP eval and Compass fact scripts, schemas, job templates, and suites
 #
@@ -32,9 +31,6 @@ ARG GITLEAKS_VERSION=8.30.0
 ARG GITLEAKS_SHA256=79a3ab579b53f71efd634f3aaf7e04a0fa0cf206b7ed434638d1547a2470a66e
 ARG SEMGREP_VERSION=1.179.0
 ARG LICENSEE_VERSION=9.18.0
-ARG PYDANTIC_VERSION=2.13.5
-ARG HTTPX_VERSION=0.28.1
-ARG JSONSCHEMA_VERSION=4.25.1
 
 USER 0
 
@@ -80,7 +76,7 @@ COPY task/publish-to-compass/templates   /opt/publish_to_compass/templates
 # /opt for task packages, /opt/agent-eval-harness for abevalflow (from base image)
 ENV PYTHONPATH=/opt:/opt/agent-eval-harness
 
-# Scanning tools and extra Python deps not in the base image.
+# Scanning tools.
 # nodejs, npm, pyyaml, git, tar are already provided by agent-eval-harness.
 # licensee's native dep (rugged -> libgit2) needs a build toolchain to compile;
 # install it, build the gem, then drop the toolchain to keep the image lean.
@@ -95,11 +91,7 @@ RUN curl -fsSL "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz" -o
  && echo "${GITLEAKS_SHA256}  /tmp/gitleaks.tar.gz" | sha256sum -c - \
  && tar -xz -C /usr/local/bin -f /tmp/gitleaks.tar.gz gitleaks \
  && rm /tmp/gitleaks.tar.gz \
- && pip install --no-cache-dir \
-      "semgrep==${SEMGREP_VERSION}" \
-      "pydantic==${PYDANTIC_VERSION}" \
-      "httpx==${HTTPX_VERSION}" \
-      "jsonschema==${JSONSCHEMA_VERSION}" \
+ && pip install --no-cache-dir "semgrep==${SEMGREP_VERSION}" \
  && dnf install -y ruby ruby-devel gcc gcc-c++ make cmake pkgconf-pkg-config openssl-devel \
  && gem install licensee -v "${LICENSEE_VERSION}" \
  && dnf remove -y ruby-devel gcc gcc-c++ make cmake pkgconf-pkg-config openssl-devel \
