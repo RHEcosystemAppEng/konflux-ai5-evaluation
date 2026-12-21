@@ -1,7 +1,7 @@
 # Trace an rh-sre evaluation
 
-Use the [PR](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/.tekton/rh-sre-pull-request.yaml) and
-[push](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/.tekton/rh-sre-push.yaml) files together. They resolve published
+Use the [PR](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9d7589a95411f2931d15bf75d20d027545c014ca/.tekton/rh-sre-pull-request.yaml) and
+[push](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9d7589a95411f2931d15bf75d20d027545c014ca/.tekton/rh-sre-push.yaml) files together. They resolve published
 bundles by digest. Editing a Task on `main` leaves those pins unchanged.
 
 | Event | `tiers` | What the selected bundle does |
@@ -17,7 +17,7 @@ bundles by digest. Editing a Task on `main` leaves those pins unchanged.
    `changed-skills`. This includes every packaged skill, even for a one-file change.
 2. [aeh-skill-eval](../../task/aeh-skill-eval/README.md) runs one batch in
    `evaluation-image`. The Pipeline maps `trial-image` to the Task's `aeh-image`.
-   On push, `llm-model` selects the review model. The [submission profiles](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/submissions/rh-sre/cve-validation/eval-control.yaml)
+   On push, `llm-model` selects the review model. The [submission profiles](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9d7589a95411f2931d15bf75d20d027545c014ca/submissions/rh-sre/cve-validation/eval-control.yaml)
    define the agent and judge. Leave model overrides unset to preserve them.
 3. Set `persist` to the empty string explicitly in both PipelineRuns. Pipeline
    2.0.0 defaults to `postgres`. Task 4.0.0 forwards the value to CLI 0.8,
@@ -27,7 +27,7 @@ bundles by digest. Editing a Task on `main` leaves those pins unchanged.
    `TEST_OUTPUT` reflects Tier 1. `TEST_OUTPUT_PUBLICATION` covers OCI
    attachment. The TaskRun's `skill-reports-ARTIFACT_OUTPUTS` locates the archive.
    Compare `PLUGIN_EVALUATION.evidence_digest` with the bytes of
-   `component-evaluation.json` inside it. [Retrieve and inspect the reports](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/docs/evaluation-pipelines.md#retrieve-the-reports).
+   `component-evaluation.json` inside it. [Retrieve and inspect the reports](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/konflux-p02/docs/evaluation-pipelines.md#retrieve-the-reports).
 5. Verification binds evidence to the built plugin. Context collection reads
    Compass. Chains signs build results and Enterprise Contract checks policy.
    A separately installed [publisher](../../pipelines/compass-publication/compass-publication.yaml)
@@ -38,7 +38,7 @@ bundles by digest. Editing a Task on `main` leaves those pins unchanged.
 
 | Task and mode | Selected inputs | Results |
 |---|---|---|
-| [0.3.0 pin](https://github.com/RHEcosystemAppEng/konflux-ai5-evaluation/blob/8a8d5ac9df34a006004189dea3158cd9a9a73559/task/check-pr-label/check-pr-label.yaml) or [current plugin mode](../../task/check-pr-label/README.md#plugin-evaluation-tiers) | `tiers`, `source-url`, `current-sha`, `target-branch`, `label-name` | `tiers` and `should-evaluate` |
+| [0.4.2 pin](https://github.com/RHEcosystemAppEng/konflux-ai5-evaluation/blob/286a9d8f2b490841da9f75e8f3a2d4b19e7e5bde/task/check-pr-label/check-pr-label.yaml) · [plugin mode](../../task/check-pr-label/README.md#plugin-evaluation-tiers) | `tiers`, `source-url`, `current-sha`, `target-branch`, `label-name` | `tiers` and `should-evaluate` |
 | [generic mode](../../task/check-pr-label/README.md#generic-label-check) | `git-url`, `target-label` and a PR number or revision | `has-label` |
 
 A nonempty Task `git-url` **or** `target-label` selects the generic

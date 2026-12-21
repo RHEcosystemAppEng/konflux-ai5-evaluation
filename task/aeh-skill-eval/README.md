@@ -1,5 +1,7 @@
 # aeh-skill-eval
 
+This Task runs the evaluator for one plugin. [Agent Eval Harness (AEH)](https://github.com/fullsend-ai/agent-eval-harness) runs and grades the behavioral cases.
+
 Version 4.0.0 evaluates an ordered inventory in one `abeval batch` invocation.
 Skills run sequentially. `n-concurrent` controls cases within a skill. Separate
 PipelineRuns may overlap. An empty inventory is a no-op.
@@ -8,7 +10,7 @@ For [rh-sre](../../docs/examples/skills-evaluation-usage.md), use the paired
 CLI 0.8 and trial images. The runner packages evidence for OCI and Tekton
 Chains. The build reads Compass context separately. A
 [publication scenario](../../pipelines/compass-publication/compass-publication.yaml)
-can write facts after verification.
+can write facts after verification. [Trace a skill fact from the archive to Compass](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/konflux-p02/docs/evaluation-pipelines.md#how-do-my-facts-reach-compass).
 
 When upgrading from Task 3.1.0, remove the evaluator's `compass-secret` and
 `compass-token-key`. Set `persist` to an empty string with CLI 0.8. The
@@ -79,8 +81,8 @@ interface. Omit those credentials for this workflow.
 
 ### Model configuration
 
-The [GitHub push](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/.tekton/rh-sre-push.yaml) uses `llm-model` for GLM
-5.3 advisory reviews. Its [CVE control](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/submissions/rh-sre/cve-validation/eval-control.yaml)
+The [GitHub push](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9d7589a95411f2931d15bf75d20d027545c014ca/.tekton/rh-sre-push.yaml) uses `llm-model` for GLM
+5.3 advisory reviews. Its [CVE control](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9d7589a95411f2931d15bf75d20d027545c014ca/submissions/rh-sre/cve-validation/eval-control.yaml)
 defines GLM 5.3 and medium effort for the trial and judges. The treatment
 inherits those settings. Omit agent and judge overrides to preserve the
 [profile settings](https://github.com/RHEcosystemAppEng/agentic_eval_flow/blob/skill-evaluator/Docs/submission-formats.md#models-and-effort).

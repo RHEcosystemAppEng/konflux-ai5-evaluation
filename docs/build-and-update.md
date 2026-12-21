@@ -1,10 +1,10 @@
 # Build, test and roll out a Task bundle
 
-Use this guide when the evaluator runtime or a catalog Task needs to change. The framework team builds the runner and trial images. This catalog packages one Task definition per bundle. The developer-tenant operator and plugin owner review the selected images and bundles in their PR and push PipelineRuns. The managed team configures the producer digests its Enterprise Contract policies will accept.
+Use this guide when the evaluator runtime or a catalog Task needs to change. The framework team builds the runner and trial images. A bundle is a versioned package stored in a container registry. This catalog packages one Task definition per bundle. A digest pins the exact contents a build will use. The developer-tenant operator and plugin owner review the selected images and bundles in their PR and push PipelineRuns. The managed team configures the producer digests its Enterprise Contract policies will accept.
 
 ## Inspect a consumer's bundles
 
-Start from the plugin repository on the branch Konflux actually builds. Set `PUSH_MANIFEST` to its push PipelineRun path, for example `.tekton/rh-sre-push.yaml`. Use Mike Farah `yq`, `tkn` with bundle support and credentials with read access to the registry.
+Start from the plugin repository on the branch Konflux actually builds. Set `PUSH_MANIFEST` to its push PipelineRun path, for example `.tekton/rh-sre-push.yaml`. Use [yq v4](https://github.com/mikefarah/yq), [the Tekton CLI (`tkn`)](https://github.com/tektoncd/cli) with bundle support and credentials with read access to the registry.
 
 ```sh
 PIPELINE_BUNDLE=$(yq -er '.spec.pipelineRef.params[] | select(.name == "bundle") | .value' "$PUSH_MANIFEST")
@@ -17,7 +17,7 @@ yq -r '.spec.params[] | select(.name == "evaluation-image" or .name == "trial-im
 Check the embedded Task's version, parameters, steps and results. Repeat for the
 PR manifest. The [rh-sre example](onboarding.md#1-inspect-the-actual-consumer)
 uses `plugin-component-build` 2.0.0, `aeh-skill-eval` 4.0.0, `check-pr-label`
-0.3.0, `verify-plugin-evidence` 1.0.0 and `collect-plugin-context` 1.0.0.
+0.4.2, `verify-plugin-evidence` 1.0.0 and `collect-plugin-context` 1.0.0.
 The Pipeline maps `trial-image` to `aeh-image`. The [evaluator runbook](https://github.com/RHEcosystemAppEng/agentic_eval_flow/blob/skill-evaluator/Docs/images.md)
 explains how to check the runtime pair.
 

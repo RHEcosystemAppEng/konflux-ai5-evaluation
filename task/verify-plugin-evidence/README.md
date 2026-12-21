@@ -25,4 +25,4 @@ Follow the [bundle runbook](../../docs/build-and-update.md) to publish and verif
 The internal managed repository documents [policy installation](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/policy/README.md)
 and the [versioned result format](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/docs/ARCHITECTURE.md#attested-build-results).
 To compare the evidence digest with the attached file, follow the
-[report retrieval guide](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/docs/evaluation-pipelines.md#retrieve-the-reports).
+[report retrieval guide](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/konflux-p02/docs/evaluation-pipelines.md#retrieve-the-reports).

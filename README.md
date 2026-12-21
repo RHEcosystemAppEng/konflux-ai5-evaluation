@@ -11,7 +11,7 @@ Task layout, versioning, linting, and integration tests follow `task-repo-shared
 
 | Job | Guide |
 |---|---|
-| Onboard a plugin or author a Tier 2 submission | [Plugin owner guide](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/docs/native-plugin-publication.md) |
+| Onboard a plugin or author a Tier 2 submission | [Plugin owner guide](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/konflux-p02/docs/README.md) |
 | Connect a plugin build to the catalog | [Consumer wiring](docs/onboarding.md) and [rh-sre walkthrough](docs/examples/skills-evaluation-usage.md) |
 | Build or update an evaluator image or Task bundle | [Build and roll out a bundle](docs/build-and-update.md) |
 | Diagnose an EC denial or run a release | [Managed operator runbook](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/RUNBOOK.md) |
@@ -34,7 +34,7 @@ Pushes to `main` that change the Pipeline or its publish configuration publish
 a bundle tagged with the commit SHA. Pin that bundle's digest in consumers.
 
 Automatic tier selection reads the `tiers` result of `check-pr-label`.
-The [rh-sre invocation](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/.tekton/rh-sre-push.yaml) pins 0.3.0. The
+The [rh-sre invocation](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9d7589a95411f2931d15bf75d20d027545c014ca/.tekton/rh-sre-push.yaml) pins 0.4.2. The
 [current Task](task/check-pr-label/README.md) supports the same inputs as well
 as a separate generic label check. The Pipeline maps its `git-url` to
 `source-url` on the Task. For a mirror, use `mirror-source` to query only
@@ -47,10 +47,19 @@ OCI archive and emits results for Chains independently of this setting.
 
 ## Compass publication
 
-When configured, the [Compass publication PipelineRun](pipelines/compass-publication/compass-publication.yaml)
-verifies the push Snapshot's build evidence and publishes the evaluator's facts.
-Its workspace passes the Conforma report to the publisher. The
-`pipeline-compass-publication` Component uses the same Tekton bundle builder
+The build reads Compass to capture catalog context. To write facts, install the
+[publication PipelineRun](pipelines/compass-publication/compass-publication.yaml)
+as a separate integration scenario. It selects the triggering Component when
+`custom.appstudio.openshift.io/compass-publish=true`.
+
+Enterprise Contract verifies the signed build statement (attestation) for the
+Snapshot image. The publisher reads `report-json.json` from the shared workspace,
+matches the approved attestation, then retrieves and verifies the report archive
+it identifies. The `publish-compass` Task sends a batch per skill and records the
+total in `COMPASS_PUBLICATION`. [Trace a missing fact](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/konflux-p02/docs/evaluation-pipelines.md#how-do-my-facts-reach-compass)
+or [inspect the internal architecture](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/docs/ARCHITECTURE.md#how-facts-reach-compass).
+
+The `pipeline-compass-publication` Component uses the same Tekton bundle builder
 as the build Pipeline. The IntegrationTestScenario resolves the PipelineRun
 from its digest-pinned bundle with `resourceKind: pipelinerun`.
 
