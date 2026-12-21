@@ -286,7 +286,7 @@ spec:
       (object.roleRef.kind == "Role" &&
         has(object.subjects) && object.subjects.size() > 0 &&
         object.subjects.all(s, s.kind == "ServiceAccount" &&
-          has(s.namespace) && s.namespace == request.namespace))
+          (!has(s.namespace) || s.namespace == request.namespace)))
     message: >-
       a server ServiceAccount may only bind mcp-eval-ephemeral-access-cr to
       itself, or a Role to ServiceAccounts in the same namespace
@@ -483,7 +483,8 @@ Install these once:
        app.kubernetes.io/name: mcp-eval
    spec:
      # Lower numbers take precedence. Pick a priority no other ANP uses, and
-     # check that no ANP with a lower number allows egress from run namespaces.
+     # check that no ANP with a lower number allows or passes egress from run
+     # namespaces.
      priority: 50
      subject:
        namespaces:
