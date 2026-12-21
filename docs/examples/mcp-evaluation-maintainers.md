@@ -474,7 +474,8 @@ Install these once:
      labels:
        app.kubernetes.io/name: mcp-eval
    spec:
-     # Lower numbers take precedence. Pick a priority no other ANP uses.
+     # Lower numbers take precedence. Pick a priority no other ANP uses, and
+     # check that no ANP with a lower number allows egress from run namespaces.
      priority: 50
      subject:
        namespaces:
@@ -500,7 +501,8 @@ Install these once:
        - namespaces:
            matchExpressions:
            - key: abevalflow/type
-             operator: DoesNotExist
+             operator: NotIn
+             values: [mcp-eval]
      - name: deny-nodes
        action: Deny
        to:
@@ -514,7 +516,11 @@ Install these once:
 
 2. **BANP.** It also covers run namespaces before their NetworkPolicies exist,
    and namespaces created without any. A cluster has at most one BANP, named
-   `default`; if yours already exists, add these rules to it.
+   `default`. If yours already exists, add these rules only if its subject
+   selects just run namespaces, and place them before any Allow rule that
+   matches the same traffic. Otherwise, run namespaces created without
+   NetworkPolicies are not denied by default (the ANP still blocks the
+   cluster).
 
    ```yaml
    apiVersion: policy.networking.k8s.io/v1alpha1
