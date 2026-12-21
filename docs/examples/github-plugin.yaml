@@ -1,4 +1,4 @@
-# Example for a GitHub source and a tenant with the Konflux image controller.
+# GitHub source. Check the image destination after registration (see docs/onboarding.md).
 # Replace the sample values and set the namespace with oc -n.
 # If the Application already exists, omit this first document.
 apiVersion: appstudio.redhat.com/v1alpha1
@@ -25,17 +25,3 @@ spec:
       revision: main
       context: .
       dockerfileUrl: containers/plugin/Containerfile
----
-apiVersion: appstudio.redhat.com/v1alpha1
-kind: ImageRepository
-metadata:
-  name: example-plugin
-  annotations:
-    image-controller.appstudio.redhat.com/update-component-image: 'true'
-  labels:
-    appstudio.redhat.com/application: example-app
-    appstudio.redhat.com/component: example-plugin
-spec:
-  image:
-    name: example-tenant/example-app/example-plugin
-    visibility: private

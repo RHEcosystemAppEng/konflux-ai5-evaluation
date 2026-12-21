@@ -12,12 +12,11 @@ An opted-in Tier 1 push can publish static observations. A missing behavioral me
 
 ## 1. Prepare the developer namespace
 
-Work with the tenant operator. Use the same Application, Component and namespace as the build. Confirm each item before enabling writes.
+Save [compass-publication-its.yaml](examples/compass-publication-its.yaml) locally. The [PipelineRun bundle](../pipelines/compass-publication/compass-publication.yaml) and `PUBLISHER_IMAGE` are already pinned to the versions used by the rh-sre and rh-telco scenarios in `ai5-marketplace-tenant` on 2026-12-21. Keep both unless your tenant requires a different approved pair.
 
-| Input | Where to get it |
+| What to customize | Where to find it |
 |---|---|
-| PipelineRun bundle | Ask the catalog maintainer for the approved digest of the [compass-publication PipelineRun](../pipelines/compass-publication/compass-publication.yaml). Inspect it with `tkn bundle list "$PUBLISHER_BUNDLE" -o yaml`. Confirm the object is `PipelineRun/compass-publication`. |
-| `PUBLISHER_IMAGE` | Approved component-tools image by digest with the `publish-compass` command. Confirm the image with the managed team. The PipelineRun bundle and publisher image are separate artifacts. |
+| `metadata.name`, `spec.application`, `COMPONENT` | Replace `example-app` with your Application and both occurrences of `example-plugin` with your Component name. Keep the scenario name unique. |
 | `POLICY_CONFIGURATION` | The tenant’s core evidence EnterpriseContractPolicy in `namespace/name` form. Use the value from the Component’s evidence scenario, for example [this GitLab deployment](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/examples/rh-sre/developer/tenant/enterprise-contract-rh-sre.yaml). If absent, request [tenant setup](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/RUNBOOK.md#onboard-your-plugin). The policy must approve the actual producers and verify the package, report and Compass context. |
 | `COMPASS_URL`, `COMPASS_SECRET`, `COMPASS_TOKEN_KEY` | Use the same Compass endpoint as the build. Provision a dedicated write Secret and supply its name and actual token key name. Keep the build’s read credential separate. |
 | `REGISTRY_SECRET` | Registry read Secret with key `.dockerconfigjson` for the candidate image, signed attestations and report attachment. |
@@ -25,7 +24,7 @@ Work with the tenant operator. Use the same Application, Component and namespace
 
 ## 2. Register the scenario
 
-Save [compass-publication-its.yaml](examples/compass-publication-its.yaml) locally. Replace every example value, including the two digest placeholders. Use a unique scenario name per plugin. The integration service supplies `SNAPSHOT`. Keep `resourceKind: pipelinerun` because the bundle defines a run with a workspace.
+The integration service supplies `SNAPSHOT`. Keep `resourceKind: pipelinerun` because the bundle defines a run with a workspace.
 
 Use the [push context](https://konflux-ci.dev/docs/testing/integration/choosing-contexts/). Adding `component_<name>` would also match PRs. Instead, the publisher checks the triggering Component against `COMPONENT` and the opt-in label. Other pushes in the Application may start a scenario that returns `skip`.
 

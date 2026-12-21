@@ -1,4 +1,5 @@
-# Replace the example names, namespace, URL and both digest references.
+# Set the application, component, policy, Compass URL and Secret references for your tenant.
+# The bundle and publisher image match the installed rh-sre and rh-telco scenarios.
 # Konflux supplies SNAPSHOT. Never put credential values in this file.
 apiVersion: appstudio.redhat.com/v1beta2
 kind: IntegrationTestScenario
@@ -19,14 +20,14 @@ spec:
       - name: kind
         value: pipelinerun
       - name: bundle
-        value: 'registry.example.org/team/pipeline-compass-publication@sha256:REPLACE_BUNDLE_DIGEST'
+        value: 'quay.io/redhat-user-workloads/ai5-marketplace-tenant/pipeline-compass-publication:ffbffc7f163ea50a03737de076c1fc18fe8a95f5@sha256:10fcbb1e4855a434ba83ceb8f9a5e76e3308b56c8a76150de39abcf1ea2ef895'
   params:
     - name: COMPONENT
       value: example-plugin
     - name: POLICY_CONFIGURATION
       value: example-tenant/plugin-release-ec
     - name: PUBLISHER_IMAGE
-      value: 'registry.example.org/team/component-tools@sha256:REPLACE_IMAGE_DIGEST'
+      value: 'quay.io/ecosystem-appeng/plugin-pipeline-tools:rh-sre-signed-scanner-v2-283147d94a3b@sha256:7d64437540d29d96256a115ba70ec60a3cfb5c408b6bbf70ee3c8bbb39937f76'
     - name: COMPASS_URL
       value: https://compass.example.org
     - name: COMPASS_SECRET

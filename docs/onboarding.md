@@ -4,7 +4,7 @@ Already registered in Compass? Start here. Compass identifies the skills. Konflu
 
 | Milestone | What proves it worked |
 |---|---|
-| [0. Register the plugin](#0-create-the-application-and-component) | An Application, Component, private image repository and Git event registration |
+| [0. Register the plugin](#0-create-the-application-and-component) | An Application, Component, image destination and Git event registration |
 | [1. Connect Pipelines as Code](#1-connect-pipelines-as-code) | One matching PR definition and one push definition |
 | [2. Prepare build access](#2-prepare-build-access) | The build can clone, pull, push, store files and read Compass |
 | [3. Test Tier 1](#3-test-tier-1-on-a-pull-request) | All packaged skills appear in the PR results |
@@ -20,16 +20,16 @@ An **Application** groups related plugins. A **Component** tells Konflux where t
 
 **Plugin owner.** Give the tenant operator the Git URL, target branch, source directory, plugin ID, version, intended markets and skill inventory. Check the [source layout and catalog metadata](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/konflux-p02/docs/native-plugin-publication.md#onboard-another-plugin). The examples expect `containers/plugin/Containerfile`, `<plugin>/skills/` and `submissions/<plugin>/` under the source root.
 
-**Tenant operator.** Confirm access to the developer namespace, the image controller, build pipelines and the approved build and policy configuration. Reuse the team’s Application if present. Follow the official [Application guide](https://konflux-ci.dev/docs/building/creating/) and the appropriate provider instructions.
+**Tenant operator.** Confirm access to the developer namespace, build pipelines and the approved build and policy configuration. Reuse the team’s Application if present. Follow the official [Application guide](https://konflux-ci.dev/docs/building/creating/) and the appropriate provider instructions.
 
 - **GitHub** — Install the tenant’s [Konflux GitHub App](https://konflux-ci.dev/docs/building/creating-github/) on the repository or ask its administrator. Use the manifest below to supply custom build files.
 - **GitLab** — [Set up the GitLab source control Secret](https://konflux-ci.dev/docs/building/creating-gitlab/) and follow the [internal tenant runbook](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/RUNBOOK.md#onboard-your-plugin) to render the Component, ImageRepository and build definitions. Skip the GitHub template. Continue at step 1 to review the rendered files.
 
 ### GitHub example
 
-Save [github-plugin.yaml](examples/github-plugin.yaml) locally. Replace `example-app`, `example-plugin`, the Git URL, branch and image path with approved values. The image path is the repository path within your tenant’s registry. The YAML uses `example-plugin` for both the plugin directory and Component name. Keep the same ID in both places. Remove the Application document if reusing an existing one. If your team manages these objects through GitOps, submit the edited manifests through that process.
+Save [github-plugin.yaml](examples/github-plugin.yaml) locally. Replace `example-app`, `example-plugin`, the Git URL and branch with your values. The YAML uses `example-plugin` for both the plugin directory and Component name. Keep the same ID in both places. Remove the Application document if reusing an existing one. If your team manages these objects through GitOps, submit the edited manifests through that process.
 
-The annotation `build.appstudio.openshift.io/request: configure-pac-no-mr` asks Konflux to register **Pipelines as Code (PaC)** without opening a default setup PR. PaC listens for Git events and starts matching builds from files in `.tekton/`. You supply those files in step 1. If the image controller is unavailable, use the [official manual registry option](https://konflux-ci.dev/docs/building/creating-github/) instead of creating the ImageRepository.
+The annotation `build.appstudio.openshift.io/request: configure-pac-no-mr` asks Konflux to register **Pipelines as Code (PaC)** without opening a default setup PR. PaC listens for Git events and starts matching builds from files in `.tekton/`. You supply those files in step 1.
 
 Run the following from the folder holding your edited file. Use the OpenShift CLI (`oc`) and replace the sample values throughout this guide. The explicit context keeps each command on the intended cluster.
 
@@ -47,10 +47,11 @@ After reviewing the preview, the tenant operator can apply it and inspect the re
 oc --context="$KONFLUX_CONTEXT" -n "$DEV_NS" apply -f github-plugin.yaml
 oc --context="$KONFLUX_CONTEXT" -n "$DEV_NS" get application "$APP"
 oc --context="$KONFLUX_CONTEXT" -n "$DEV_NS" get component "$PLUGIN_ID" -o yaml
-oc --context="$KONFLUX_CONTEXT" -n "$DEV_NS" get imagerepository "$PLUGIN_ID"
 oc --context="$KONFLUX_CONTEXT" -n "$DEV_NS" get repositories.pipelinesascode.tekton.dev
 oc --context="$KONFLUX_CONTEXT" -n "$DEV_NS" get serviceaccount "build-pipeline-$PLUGIN_ID"
 ```
+
+> **Image repository:** Check the Component’s image destination before creating a repository. If it is already set, use that repository in step 1. If it stays empty, follow [Konflux’s ImageRepository instructions](https://konflux-ci.dev/docs/building/creating-github/). If your instance has no image controller, [configure your own registry and credentials](https://konflux-ci.dev/docs/building/creating/#using-different-from-default-image-repository) and set `spec.containerImage`.
 
 If a new Application must already exist for your tenant’s Component validation, ask the operator to create the Application first, then preview the remaining documents. Wait for the Component to show the intended Git source and image destination. Confirm a PaC Repository matches the source URL and the build account exists. Reuse the repository registration when several plugins share one source. If provisioning stalls, inspect Component conditions and namespace events with the operator before creating additional resources.
 
