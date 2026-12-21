@@ -31,7 +31,7 @@ mode.
 
 | name | description |
 |---|---|
-| source | Shared workspace containing generated fact files. |
+| reports | Shared workspace containing generated fact files. |
 | target-kubeconfig | Kubeconfig Secret workspace for the target cluster. |
 
 ## Secrets
@@ -58,7 +58,7 @@ mode.
   - name: namespace-name
     value: $(tasks.create-namespace.results.namespace-name)
   workspaces:
-  - name: source
+  - name: reports
     workspace: shared-workspace
   - name: target-kubeconfig
     workspace: target-kubeconfig
