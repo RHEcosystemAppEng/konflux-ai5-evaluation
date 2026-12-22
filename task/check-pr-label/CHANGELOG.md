@@ -14,6 +14,7 @@
 ### Changed
 
 - Share one Python step across both interfaces. Generic callers keep their existing inputs and `has-label` result.
+- Log the selected mode before validation and include it in errors. Explain both interfaces when default inputs are incomplete.
 - Verify TLS for both interfaces. Supply internal CAs through `ca-bundle-configmap` when needed.
 - Use multiline YAML for parameters, results, environment variables and volume mounts.
 

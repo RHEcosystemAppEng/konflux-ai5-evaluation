@@ -305,10 +305,12 @@ spec:
             return label in labels
 
         def generic_check():
+            if not env["GIT_URL"] or not env["TARGET_LABEL"]:
+                raise ValueError("Provide both git-url and target-label")
             provider, server, project = repository(env["GIT_URL"])
             number = env["PR_NUMBER"] or env.get("CONTEXT_PR_NUMBER", "")
-            if not env["TARGET_LABEL"] or not (number or env["REVISION"]):
-                raise ValueError("Provide target-label and a request number or git-revision")
+            if not (number or env["REVISION"]):
+                raise ValueError("Provide pr-number or git-revision when CONTEXT_PR_NUMBER is unset")
             if number and not number.isdigit():
                 raise ValueError("Invalid PR/MR number")
             status = "" if number else env["PR_STATUS"]
@@ -359,12 +361,18 @@ spec:
                 yield "github", "https://api.github.com", env["GITHUB_UPSTREAM_REPOSITORY"]
 
         def select_tiers():
-            mode = env["TIERS"]
-            if mode in ("1", "1,2"):
-                return mode
+            tiers = env["TIERS"]
+            if tiers in ("1", "1,2"):
+                return tiers
+            if tiers != "auto":
+                raise ValueError("Set tiers to auto, 1 or 1,2")
             sha, branch = env["CURRENT_SHA"], env["TARGET_BRANCH"]
-            if mode != "auto" or not branch or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):
-                raise ValueError("Expected explicit tiers or auto with a full SHA and target branch")
+            if not branch or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):
+                raise ValueError(
+                    "tiers=auto requires current-sha (full commit SHA) and target-branch. "
+                    "For explicit tiers, set tiers=1 or tiers=1,2. "
+                    "For generic mode, provide both git-url and target-label."
+                )
             for provider, server, project in sources():
                 if provider == "github" and (project.endswith(("/.", "/..")) or
                         not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+", project)):
@@ -383,6 +391,9 @@ spec:
             print("No matching merged request")
             return "1"
 
+        mode = "generic" if generic else "plugin"
+        detail = "" if generic else f" (tiers={env['TIERS']!r})"
+        print(f"Running check-pr-label in {mode} mode{detail}", flush=True)
         try:
             if generic:
                 result = str(generic_check()).lower()
@@ -394,7 +405,7 @@ spec:
                 Path(env["EVALUATE_PATH"]).write_text(str(tiers == "1,2").lower())
                 print("Selected tiers:", tiers)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
-            sys.exit(f"PR/MR lookup failed: {error}")
+            sys.exit(f"ERROR: [{mode} mode] {error}")
   volumes:
     - name: trusted-ca
       configMap:

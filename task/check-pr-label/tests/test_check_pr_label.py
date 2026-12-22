@@ -24,14 +24,14 @@ def response(data, link="", **headers):
 class LabelCheckTests(unittest.TestCase):
     def run_case(self, fixture, *, host="gitlab.example.com", status="merged",
                  label="evaluate", token="fixture-token", error=None,
-                 pr_number="", context_pr_number=None, pages=None,
+                 pr_number="", context_pr_number=None, pages=None, revision="deadbeef",
                  expect_failure=False, expected_error=None, warning=None):
         if isinstance(error, urllib.error.HTTPError):
             self.addCleanup(error.close)
 
         with tempfile.TemporaryDirectory() as temp:
             result = Path(temp) / "result"
-            env = {"GIT_URL": f"https://{host}/group/sub/repo.git", "REVISION": "deadbeef",
+            env = {"GIT_URL": f"https://{host}/group/sub/repo.git" if host else "", "REVISION": revision,
                    "TARGET_LABEL": label, "PR_STATUS": status, "GIT_TOKEN": token,
                    "PR_NUMBER": pr_number, "RESULT_PATH": str(result)}
             with patch.dict(os.environ, env), patch("urllib.request.urlopen") as lookup:
@@ -43,21 +43,31 @@ class LabelCheckTests(unittest.TestCase):
                 lookup.side_effect = ([page if isinstance(page, Exception) else response(*page)
                                        for page in pages] if pages is not None else error)
                 stderr = io.StringIO()
-                with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
+                with contextlib.redirect_stdout(io.StringIO()) as stdout, contextlib.redirect_stderr(stderr):
                     if expect_failure:
                         with self.assertRaises(SystemExit) as failure:
                             runpy.run_path(str(SCRIPT), run_name="__main__")
-                        self.assertTrue(failure.exception.code)
+                        self.assertTrue(str(failure.exception.code).startswith("ERROR: [generic mode]"))
                         if expected_error is not None:
                             self.assertIn(expected_error, str(failure.exception.code))
                         self.assertFalse(result.exists(), "A failed check must not write has-label")
                     else:
                         runpy.run_path(str(SCRIPT), run_name="__main__")
+                self.assertTrue(stdout.getvalue().startswith("Running check-pr-label in generic mode"))
                 if warning is None:
                     self.assertNotIn("WARNING: Found ", stderr.getvalue())
                 else:
                     self.assertIn(warning, stderr.getvalue())
                 return result.read_text() if result.exists() else None, lookup
+
+    def test_incomplete_generic_inputs_fail_before_lookup(self):
+        for missing in ({"host": ""}, {"label": ""}):
+            _, lookup = self.run_case(None, **missing, expect_failure=True,
+                                      expected_error="both git-url and target-label")
+            lookup.assert_not_called()
+        _, lookup = self.run_case(None, revision="", expect_failure=True,
+                                  expected_error="pr-number or git-revision")
+        lookup.assert_not_called()
 
     def test_generic_default_token_and_tls(self):
         with patch.dict(os.environ, GIT_TOKEN_SECRET_NAME="check-pr-label-default",
@@ -379,7 +389,7 @@ class PluginTierTests(unittest.TestCase):
     mr = {"state": "merged", "target_branch": "main", "merge_commit_sha": sha,
           "iid": 42, "labels": ["evaluate"]}
 
-    def check(self, expected, *pages, **overrides):
+    def check(self, expected, *pages, error_hints=(), **overrides):
         with tempfile.TemporaryDirectory() as temp:
             tiers, evaluate = Path(temp) / "tiers", Path(temp) / "evaluate"
             env = dict(GIT_URL="", TARGET_LABEL="", TIERS="auto", CURRENT_SHA=self.sha,
@@ -392,25 +402,32 @@ class PluginTierTests(unittest.TestCase):
             env.update(overrides)
             with patch.dict(os.environ, env, clear=True), patch("time.sleep"), \
                     patch("urllib.request.urlopen", side_effect=pages) as lookup, \
-                    contextlib.redirect_stdout(io.StringIO()):
+                    contextlib.redirect_stdout(io.StringIO()) as stdout:
                 if expected is None:
                     with self.assertRaises(SystemExit) as failure:
                         runpy.run_path(str(SCRIPT), run_name="__main__")
-                    self.assertTrue(failure.exception.code)
+                    self.assertTrue(str(failure.exception.code).startswith("ERROR: [plugin mode]"))
+                    for hint in error_hints:
+                        self.assertIn(hint, str(failure.exception.code))
                     self.assertFalse(tiers.exists() or evaluate.exists())
                 else:
                     runpy.run_path(str(SCRIPT), run_name="__main__")
                     self.assertEqual(tiers.read_text(), expected)
                     self.assertEqual(evaluate.read_text(), str(expected == "1,2").lower())
+            self.assertTrue(stdout.getvalue().startswith(f"Running check-pr-label in plugin mode (tiers={env['TIERS']!r})"))
             self.assertEqual(lookup.call_count, len(pages))
             return [call.args[0] for call in lookup.call_args_list]
 
     def test_explicit_modes_skip_lookup(self):
         for mode in ("1", "1,2"):
             self.check(mode, TIERS=mode, CURRENT_SHA="", SOURCE_URL="")
-        self.check(None, TIERS="2")
+        self.check(None, TIERS="2", error_hints=("Set tiers to auto, 1 or 1,2",))
         self.check(None, CURRENT_SHA="123")
         self.check(None, TARGET_BRANCH="")
+
+    def test_default_inputs_explain_both_interfaces(self):
+        self.check(None, CURRENT_SHA="", TARGET_BRANCH="", SOURCE_URL="",
+                   error_hints=("current-sha", "target-branch", "tiers=1,2", "generic mode", "git-url", "target-label"))
 
     def test_github_upstream_overrides_both_mirror_types(self):
         for source in (self.gitlab, "https://github.com/other/mirror"):

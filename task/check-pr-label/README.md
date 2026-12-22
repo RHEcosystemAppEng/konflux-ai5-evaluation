@@ -15,6 +15,11 @@ Each interface writes its own results. The [plugin Pipeline](../../pipelines/plu
 maps its `git-url` to Task `source-url`. Leave the Task's `git-url` and
 `target-label` empty for that path. [Test a Konflux PR bundle](../../docs/build-and-update.md#test-a-konflux-selector-bundle).
 
+The first log line identifies the selected mode before validation. Errors
+include the same mode. If you expected a generic check but see
+`plugin mode (tiers='auto')`, check that the Pipeline passes both `git-url`
+and `target-label` to the Task with nonempty values.
+
 **Upgrading to 0.2.0** — Both interfaces verify TLS. Generic checks previously
 skipped verification. If your Git API uses an internal CA, put the PEM chain
 in `ca-bundle.crt` in the namespace's `trusted-ca` ConfigMap, or set
