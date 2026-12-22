@@ -554,14 +554,18 @@ Install these once:
          - ::/0
    ```
 
-3. **Admission policy: no host networking.** None of the policies above apply
-   to host-network pods, so this rejects them in run namespaces:
+3. **Admission policy: no host access.** None of the policies above apply
+   to host-network pods, so this rejects them in run namespaces. It also
+   rejects the other ways a pod can reach the node: `hostPath` volumes,
+   privileged containers, and the host PID and IPC namespaces. OpenShift's
+   default `restricted-v2` SCC already rejects these; the policy keeps them
+   blocked even if a run pod is admitted under a more permissive SCC.
 
    ```yaml
    apiVersion: admissionregistration.k8s.io/v1
    kind: ValidatingAdmissionPolicy
    metadata:
-     name: mcp-eval-deny-host-network
+     name: mcp-eval-deny-host-access
    spec:
      failurePolicy: Fail
      matchConstraints:
@@ -571,16 +575,32 @@ Install these once:
            operations: ["CREATE", "UPDATE"]
            resources: ["pods"]
            scope: Namespaced
+     variables:
+       - name: containers
+         expression: >-
+           object.spec.containers +
+           (has(object.spec.initContainers) ? object.spec.initContainers : []) +
+           (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers : [])
      validations:
        - expression: "!has(object.spec.hostNetwork) || !object.spec.hostNetwork"
          message: Host networking is forbidden in MCP evaluation namespaces.
+       - expression: "!has(object.spec.hostPID) || !object.spec.hostPID"
+         message: The host PID namespace is forbidden in MCP evaluation namespaces.
+       - expression: "!has(object.spec.hostIPC) || !object.spec.hostIPC"
+         message: The host IPC namespace is forbidden in MCP evaluation namespaces.
+       - expression: "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath))"
+         message: hostPath volumes are forbidden in MCP evaluation namespaces.
+       - expression: >-
+           variables.containers.all(c, !has(c.securityContext) ||
+           !has(c.securityContext.privileged) || !c.securityContext.privileged)
+         message: Privileged containers are forbidden in MCP evaluation namespaces.
    ---
    apiVersion: admissionregistration.k8s.io/v1
    kind: ValidatingAdmissionPolicyBinding
    metadata:
-     name: mcp-eval-deny-host-network
+     name: mcp-eval-deny-host-access
    spec:
-     policyName: mcp-eval-deny-host-network
+     policyName: mcp-eval-deny-host-access
      validationActions: [Deny]
      matchResources:
        namespaceSelector:
