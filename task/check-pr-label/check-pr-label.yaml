@@ -1,173 +1,413 @@
-# to use this Task version and pin its published bundle digest. Pass git-url,
-# git-revision, target-label=evaluate, and pr-status-is=merged; use the has-label
-# result and retain the existing Git token Secret.
 apiVersion: tekton.dev/v1
 kind: Task
 metadata:
   name: check-pr-label
   labels:
-    app.kubernetes.io/version: "0.1.0"
+    app.kubernetes.io/version: "0.2.0"
     app.kubernetes.io/name: abevalflow
     app.kubernetes.io/component: konflux
 spec:
   description: >-
-    Checks whether a target PR label is present on a specific pull/merge request
-    or one associated with a given git commit. Supports both GitHub and GitLab.
-    Derives the API endpoint from the git-url host. Returns "true" if the
-    selected request has the label and "false" if it lacks the label.
-    The optional status filter applies to commit lookups only. Fails if no
-    request can be selected or the check cannot be completed.
+    Check a PR or MR for a label, or select plugin evaluation tiers for a merged revision.
+    Set git-url and target-label for a generic check. Plugin builds use source-url.
   params:
     - name: git-url
       type: string
-      description: Git repository URL (e.g. https://github.com/owner/repo)
+      default: ''
+      description: HTTPS repository for a generic label check.
     - name: git-revision
       type: string
-      default: ""
-      description: Git commit SHA to look up associated PRs/MRs for
+      default: ''
+      description: Commit to look up when no request number is available.
     - name: pr-number
       type: string
-      default: ""
-      description: Optional repository-scoped PR number or GitLab MR IID; overrides CONTEXT_PR_NUMBER and commit lookup
+      default: ''
+      description: PR number or MR IID overriding CONTEXT_PR_NUMBER.
     - name: target-label
       type: string
-      description: PR/MR label name to check for
+      default: ''
+      description: Label for the generic check.
     - name: pr-status-is
       type: string
-      default: ""
-      description: Optional status for commit lookup (open, merged, closed); ignored when a PR/MR number is available
+      default: ''
+      description: "Commit lookup filter (open, merged, closed or empty)."
     - name: git-token-secret-name
       type: string
-      default: "git-secret"
-      description: Name of the Secret containing the Git access token
+      default: check-pr-label-default
+      description: Git Secret or interface default.
     - name: git-token-secret-key
       type: string
-      default: "password"
-      description: Key within the Git token Secret
+      default: password
+      description: Git token key.
+    - name: tiers
+      type: string
+      default: auto
+      description: "Use auto for merged label lookup, or select 1 or 1,2 explicitly."
+    - name: source-url
+      type: string
+      default: ''
+      description: Plugin build repository URL.
+    - name: mirror-source
+      type: string
+      default: ''
+      description: Query only this upstream repository when set.
+    - name: source-provider
+      type: string
+      default: gitlab
+      description: Legacy provider when both URLs are empty.
+    - name: target-branch
+      type: string
+      default: ''
+      description: Exact branch for automatic tier selection.
+    - name: ca-bundle-configmap
+      type: string
+      default: trusted-ca
+      description: Optional additional API trust in ca-bundle.crt.
+    - name: current-sha
+      type: string
+      default: ''
+      description: Full merged commit SHA for automatic tier selection.
+    - name: label-name
+      type: string
+      default: evaluate
+      description: Label requesting Tier 2.
+    - name: gitlab-server-url
+      type: string
+      default: 'https://gitlab.cee.redhat.com'
+      description: Trusted GitLab API base for plugin builds.
+    - name: gitlab-project-path
+      type: string
+      default: ai5-marketplace%2Fagentic-plugins
+      description: Legacy GitLab project path.
+    - name: github-repository
+      type: string
+      default: ''
+      description: Legacy GitHub.com owner/repo or fallback.
+    - name: github-token-secret-name
+      type: string
+      default: github-pr-read-token
+      description: Optional GitHub Secret for plugin builds.
+    - name: github-token-secret-key
+      type: string
+      default: token
+      description: GitHub token key for plugin builds.
   results:
     - name: has-label
-      description: "'true' if target-label appears on the PR/MR, 'false' otherwise"
+      description: Whether the selected request has the target label.
+    - name: should-evaluate
+      description: Whether Tier 2 was selected.
+    - name: tiers
+      description: "Resolved tiers (1 or 1,2)."
   steps:
     - name: check
-      image: registry.access.redhat.com/ubi9/python-311:latest
+      image: registry.access.redhat.com/ubi9/python-311:latest@sha256:a0bdb55576fc5b8d6704279307817828ef027e1065533ceba133fe9516003a6c
       env:
         - name: GIT_URL
-          value: $(params.git-url)
+          value: "$(params.git-url)"
         - name: REVISION
-          value: $(params.git-revision)
+          value: "$(params.git-revision)"
         - name: PR_NUMBER
-          value: $(params.pr-number)
+          value: "$(params.pr-number)"
         - name: TARGET_LABEL
-          value: $(params.target-label)
+          value: "$(params.target-label)"
         - name: PR_STATUS
-          value: $(params.pr-status-is)
+          value: "$(params.pr-status-is)"
+        - name: TIERS
+          value: "$(params.tiers)"
+        - name: SOURCE_URL
+          value: "$(params.source-url)"
+        - name: MIRROR_SOURCE
+          value: "$(params.mirror-source)"
+        - name: SOURCE_PROVIDER
+          value: "$(params.source-provider)"
+        - name: TARGET_BRANCH
+          value: "$(params.target-branch)"
+        - name: CURRENT_SHA
+          value: "$(params.current-sha)"
+        - name: LABEL_NAME
+          value: "$(params.label-name)"
+        - name: GITLAB_SERVER_URL
+          value: "$(params.gitlab-server-url)"
+        - name: GITLAB_PROJECT_PATH
+          value: "$(params.gitlab-project-path)"
+        - name: GITHUB_UPSTREAM_REPOSITORY
+          value: "$(params.github-repository)"
+        - name: RESULT_PATH
+          value: "$(results.has-label.path)"
+        - name: TIERS_PATH
+          value: "$(results.tiers.path)"
+        - name: EVALUATE_PATH
+          value: "$(results.should-evaluate.path)"
+        - name: GIT_TOKEN_SECRET_NAME
+          value: "$(params.git-token-secret-name)"
         - name: GIT_TOKEN
           valueFrom:
             secretKeyRef:
-              name: $(params.git-token-secret-name)
-              key: $(params.git-token-secret-key)
+              name: "$(params.git-token-secret-name)"
+              key: "$(params.git-token-secret-key)"
               optional: true
-        - name: RESULT_PATH
-          value: $(results.has-label.path)
+        - name: DEFAULT_GIT_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: git-secret
+              key: "$(params.git-token-secret-key)"
+              optional: true
+        - name: DEFAULT_GITLAB_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: agentic-plugins-gitlab-sa
+              key: "$(params.git-token-secret-key)"
+              optional: true
+        - name: GITHUB_PR_TOKEN
+          valueFrom:
+            secretKeyRef:
+              name: "$(params.github-token-secret-name)"
+              key: "$(params.github-token-secret-key)"
+              optional: true
+      volumeMounts:
+        - name: trusted-ca
+          mountPath: /var/trusted-ca
+          readOnly: true
       script: |
         #!/usr/bin/env python3
-        from datetime import datetime
         import json
-        import os
-        from pathlib import Path
         import re
         import ssl
         import sys
-        import urllib.parse
-        import urllib.request
+        import time
+        from datetime import datetime
+        from os import environ as env
+        from pathlib import Path
+        from urllib.error import HTTPError
+        from urllib.parse import quote, unquote, urlsplit
+        from urllib.request import Request, urlopen
 
-        def request_status(item, platform):
+        generic = bool(env["GIT_URL"] or env["TARGET_LABEL"])
+
+        def parse_url(value, allow_ssh=False):
+            if allow_ssh and re.fullmatch(r"git@[^/:]+:.+", value):
+                value = "ssh://" + value.replace(":", "/", 1)
+            url = urlsplit(value)
+            ssh = allow_ssh and url.scheme == "ssh"
+            if (not url.hostname or url.port == 0 or url.query or url.fragment or url.password is not None
+                    or any(c.isspace() for c in value)
+                    or (not ssh and (url.scheme != "https" or url.username is not None))):
+                raise ValueError("Expected a repository URL without embedded credentials")
+            return url
+
+        def repository(value):
+            url = parse_url(value, allow_ssh=not generic)
+            host = url.hostname
+            path = (url.path if generic else unquote(url.path)).strip("/").removesuffix(".git")
+            if any(part in ("", ".", "..") for part in path.split("/")) or "/" not in path:
+                raise ValueError("Expected a repository namespace and project")
+            if host == "github.com" and (url.scheme == "ssh" or url.port in (None, 443)):
+                return "github", "https://api.github.com", path
+            if generic:
+                base = "https://" + url.netloc
+                if "github" in host:
+                    return "github", base + "/api/v3", path
+                if "gitlab" in host:
+                    return "gitlab", base, path
+                raise ValueError("Unsupported Git platform")
+            server = parse_url(env["GITLAB_SERVER_URL"].rstrip("/"))
+            if host != server.hostname or (url.scheme == "https" and (url.port or 443) != (server.port or 443)):
+                raise ValueError("Expected GitHub.com or the configured GitLab server")
+            prefix = unquote(server.path).strip("/")
+            if prefix and url.scheme == "https":
+                if not path.startswith(prefix + "/") or "/" not in path[len(prefix) + 1:]:
+                    raise ValueError("Repository outside configured GitLab path")
+                path = path[len(prefix) + 1:]
+            return "gitlab", server.geturl(), path
+
+        def token_for(provider):
+            if not generic and provider == "github":
+                return env.get("GITHUB_PR_TOKEN", "")
+            key = "GIT_TOKEN"
+            if env.get("GIT_TOKEN_SECRET_NAME") == "check-pr-label-default":
+                key = "DEFAULT_GIT_TOKEN" if generic else "DEFAULT_GITLAB_TOKEN"
+            if not env.get(key):
+                raise ValueError("Git API token required")
+            return env[key]
+
+        def fetch(provider, server, project, revision, number=""):
+            token = token_for(provider)
+            revision = quote(revision, safe="")
+            if provider == "github":
+                base = f"{server}/repos/{project}"
+                url = f"{base}/pulls/{number}" if number else f"{base}/commits/{revision}/pulls"
+            else:
+                base = f"{server}/api/v4/projects/{quote(project, safe='')}"
+                url = f"{base}/merge_requests/{number}" if number else f"{base}/repository/commits/{revision}/merge_requests"
+            context = ssl.create_default_context()
+            ca = Path("/var/trusted-ca/ca-bundle.crt")
+            if ca.is_file() and ca.stat().st_size:
+                context.load_verify_locations(cafile=str(ca))
+            rows, seen = [], set()
+            page_prefix = url + ("?page=" if generic else "?per_page=100&page=")
+            page = url if generic else page_prefix + "1"
+            while page:
+                if page in seen or (not generic and len(seen) >= 10):
+                    raise ValueError("Pagination loop or plugin lookup exceeded ten pages")
+                seen.add(page)
+                req = Request(page)
+                if provider == "github":
+                    req.add_header("Accept", "application/vnd.github+json")
+                    if token:
+                        req.add_unredirected_header("Authorization", ("token " if generic else "Bearer ") + token)
+                else:
+                    req.add_unredirected_header("PRIVATE-TOKEN", token)
+                try:
+                    with urlopen(req, context=context, timeout=30) as response:
+                        data = json.load(response)
+                        headers = response.headers
+                except HTTPError as error:
+                    # An upstream mirror can lack a commit made only on the build repository.
+                    with error:
+                        if (not generic and provider == "github" and error.code == 422 and len(seen) == 1
+                                and json.load(error).get("message") == f"No commit found for SHA: {revision}"):
+                            return []
+                    raise
+                if number:
+                    return [data]
+                if not isinstance(data, list) or any(not isinstance(item, dict) for item in data):
+                    raise ValueError("Invalid PR/MR list")
+                rows.extend(data)
+                link = re.search(r'<([^>]+)>;\s*rel="next"', headers.get("Link", ""))
+                page = link[1] if link else ""
+                if page and urlsplit(page)[:2] != urlsplit(url)[:2]:
+                    raise ValueError("Unexpected pagination host or scheme")
+                if provider == "gitlab" and headers.get("X-Next-Page"):
+                    next_page = headers["X-Next-Page"]
+                    if not next_page.isdigit():
+                        raise ValueError("Invalid GitLab pagination")
+                    page = page_prefix + next_page
+            return rows
+
+        def request_status(item, provider):
             state = item["state"]
-            valid_states = ("open", "closed") if platform == "github" else ("opened", "closed", "merged", "locked")
-            if state not in valid_states:
-                raise ValueError("Invalid status data on the PR/MR")
-            if platform == "github" and item["merged_at"] is not None:
+            valid = ("open", "closed") if provider == "github" else ("opened", "closed", "merged", "locked")
+            if state not in valid:
+                raise ValueError("Invalid PR/MR status")
+            if provider == "github" and item["merged_at"] is not None:
                 datetime.fromisoformat(item["merged_at"])
                 return "merged"
             return "open" if state == "opened" else state
 
-        def fetch_requests(url, headers, *, direct):
-            # Preserve the existing tasks' handling of internal Git certificates.
-            context = ssl._create_unverified_context()
-            requests = []
-            next_url = url
-            while next_url:
-                request = urllib.request.Request(next_url, headers=headers)
-                with urllib.request.urlopen(request, context=context, timeout=30) as response:
-                    page = json.loads(response.read())
-                    next_page = re.search(r'<([^>]+)>;\s*rel="next"', response.headers.get("Link", ""))
-                if direct:
-                    requests = [page]
-                    break
-                if not isinstance(page, list):
-                    raise ValueError("Expected a list of PR/MR objects from commit lookup")
-                requests.extend(page)
-                next_url = next_page.group(1) if next_page else None
-                if next_url and urllib.parse.urlsplit(next_url)[:2] != urllib.parse.urlsplit(url)[:2]:
-                    raise ValueError("Unexpected pagination host or scheme")
-            return requests
+        def has_label(item, provider, label):
+            labels = item["labels"]
+            if not isinstance(labels, list):
+                raise ValueError("Invalid PR/MR labels")
+            if provider == "github":
+                labels = [entry["name"] for entry in labels]
+            if any(not isinstance(name, str) for name in labels):
+                raise ValueError("Invalid PR/MR label name")
+            return label in labels
 
-        pr_number = os.environ.get("PR_NUMBER", "") or os.environ.get("CONTEXT_PR_NUMBER", "")
-        status = "" if pr_number else os.environ["PR_STATUS"]
-        if status not in ("", "open", "merged", "closed"):
-            sys.exit(f"ERROR: Invalid PR status: {status}")
-
-        token = os.environ.get("GIT_TOKEN", "")
-        label = os.environ["TARGET_LABEL"]
-        if not token:
-            sys.exit("ERROR: GIT_TOKEN is required to check PR/MR labels")
-        else:
-            repository = urllib.parse.urlsplit(os.environ["GIT_URL"])
-            host = (repository.hostname or "").lower()
-            path = repository.path.rstrip("/").lstrip("/").removesuffix(".git")
-            revision = os.environ["REVISION"]
-            if "github" in host:
-                platform = "github"
-                api = "https://api.github.com" if host == "github.com" else f"{repository.scheme}://{repository.netloc}/api/v3"
-                url = f"{api}/repos/{path}/commits/{revision}/pulls"
-                if pr_number:
-                    url = f"{api}/repos/{path}/pulls/{pr_number}"
-                headers = {"Accept": "application/vnd.github+json", "Authorization": f"token {token}"}
-            elif "gitlab" in host:
-                platform = "gitlab"
-                project = urllib.parse.quote(path, safe="")
-                url = f"{repository.scheme}://{repository.netloc}/api/v4/projects/{project}/repository/commits/{revision}/merge_requests"
-                if pr_number:
-                    url = f"{repository.scheme}://{repository.netloc}/api/v4/projects/{project}/merge_requests/{pr_number}"
-                headers = {"PRIVATE-TOKEN": token}
+        def generic_check():
+            if not env["GIT_URL"] or not env["TARGET_LABEL"]:
+                raise ValueError("Provide both git-url and target-label")
+            provider, server, project = repository(env["GIT_URL"])
+            number = env["PR_NUMBER"] or env.get("CONTEXT_PR_NUMBER", "")
+            if not (number or env["REVISION"]):
+                raise ValueError("Provide pr-number or git-revision when CONTEXT_PR_NUMBER is unset")
+            if number and not number.isdigit():
+                raise ValueError("Invalid PR/MR number")
+            status = "" if number else env["PR_STATUS"]
+            if status not in ("", "open", "merged", "closed"):
+                raise ValueError("Invalid PR status")
+            rows = fetch(provider, server, project, env["REVISION"], number)
+            if not rows:
+                raise ValueError("No PRs/MRs found for the commit")
+            if status:
+                rows = [row for row in rows if request_status(row, provider) == status]
+                if not rows:
+                    raise ValueError(f"No associated PR/MR matches the requested status: {status}")
+            if len(rows) > 1:
+                item = max(rows, key=lambda row: datetime.fromisoformat(row["created_at"]))
+                number = item["number" if provider == "github" else "iid"]
+                print(f"WARNING: Found {len(rows)} PRs/MRs without a PR number; checking only the latest PR/MR {number}", file=sys.stderr)
             else:
-                sys.exit(f"ERROR: Unsupported Git platform: {host}")
+                item = rows[0]
+            return has_label(item, provider, env["TARGET_LABEL"])
 
-            try:
-                requests = fetch_requests(url, headers, direct=bool(pr_number))
-                if not requests:
-                    raise ValueError("No PRs/MRs found for the commit; this Task requires an associated PR/MR")
-                if status:
-                    requests = [item for item in requests if request_status(item, platform) == status]
-                    if not requests:
-                        raise ValueError(f"No associated PR/MR matches the requested status: {status}")
-                if len(requests) > 1:
-                    item = max(requests, key=lambda item: datetime.fromisoformat(item["created_at"]))
-                    number = item["number" if platform == "github" else "iid"]
-                    print(f"WARNING: Found {len(requests)} PRs/MRs without a PR number; checking only the latest PR/MR {number}", file=sys.stderr)
-                else:
-                    item = requests[0]
-                labels = item["labels"]
-                if not isinstance(labels, list):
-                    raise ValueError("Invalid label data on the selected PR/MR")
-                if platform == "github":
-                    labels = [entry["name"] for entry in labels]
-                if any(not isinstance(name, str) for name in labels):
-                    raise ValueError("Invalid label data on the selected PR/MR")
-                result = label in labels
-            except Exception as error:
-                sys.exit(f"ERROR: PR/MR lookup failed: {error}")
+        def matches(row, provider, project, sha, branch):
+            if provider == "github":
+                if row.get("state") != "closed" or not row.get("merged_at") or row.get("merge_commit_sha") != sha:
+                    return False
+                base = row["base"]
+                name = base["repo"]["full_name"]
+                if not isinstance(base["ref"], str) or not isinstance(name, str):
+                    raise ValueError("Invalid GitHub base repository or branch")
+                return base["ref"] == branch and name.casefold() == project.casefold()
+            commits = (row.get("merge_commit_sha"), row.get("squash_commit_sha"))
+            if not any(commits):
+                commits = (row.get("sha") or (row.get("diff_refs") or {}).get("head_sha"),)
+            return row.get("state") == "merged" and row.get("target_branch") == branch and sha in commits
 
-        value = "true" if result else "false"
-        Path(os.environ["RESULT_PATH"]).write_text(value)
-        print(f"has-label: {value}")
+        def sources():
+            url = env["MIRROR_SOURCE"] or env["SOURCE_URL"]
+            if url:
+                yield repository(url)
+                return
+            # Legacy callers without a URL may fall back from GitLab to GitHub.
+            provider = env["SOURCE_PROVIDER"]
+            if provider not in ("github", "gitlab"):
+                raise ValueError("Invalid source provider")
+            if provider == "gitlab":
+                server = parse_url(env["GITLAB_SERVER_URL"].rstrip("/"))
+                yield "gitlab", server.geturl(), unquote(env["GITLAB_PROJECT_PATH"])
+            if provider == "github" or env["GITHUB_UPSTREAM_REPOSITORY"]:
+                yield "github", "https://api.github.com", env["GITHUB_UPSTREAM_REPOSITORY"]
+
+        def select_tiers():
+            tiers = env["TIERS"]
+            if tiers in ("1", "1,2"):
+                return tiers
+            if tiers != "auto":
+                raise ValueError("Set tiers to auto, 1 or 1,2")
+            sha, branch = env["CURRENT_SHA"], env["TARGET_BRANCH"]
+            if not branch or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):
+                raise ValueError(
+                    "tiers=auto requires current-sha (full commit SHA) and target-branch. "
+                    "For explicit tiers, set tiers=1 or tiers=1,2. "
+                    "For generic mode, provide both git-url and target-label."
+                )
+            for provider, server, project in sources():
+                if provider == "github" and (project.endswith(("/.", "/..")) or
+                        not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+", project)):
+                    raise ValueError("Expected a GitHub owner/repo")
+                # A push webhook can arrive before GitLab records the merge.
+                for attempt in range(3 if provider == "gitlab" else 1):
+                    if attempt:
+                        time.sleep(2)
+                    rows = fetch(provider, server, project, sha)
+                    found = [row for row in rows if matches(row, provider, project, sha, branch)]
+                    if len(found) > 1:
+                        raise ValueError("Ambiguous merged request")
+                    if found:
+                        print("Matched", provider, "request", found[0].get("number" if provider == "github" else "iid"))
+                        return "1,2" if has_label(found[0], provider, env["LABEL_NAME"]) else "1"
+            print("No matching merged request")
+            return "1"
+
+        mode = "generic" if generic else "plugin"
+        detail = "" if generic else f" (tiers={env['TIERS']!r})"
+        print(f"Running check-pr-label in {mode} mode{detail}", flush=True)
+        try:
+            if generic:
+                result = str(generic_check()).lower()
+                Path(env["RESULT_PATH"]).write_text(result)
+                print("has-label:", result)
+            else:
+                tiers = select_tiers()
+                Path(env["TIERS_PATH"]).write_text(tiers)
+                Path(env["EVALUATE_PATH"]).write_text(str(tiers == "1,2").lower())
+                print("Selected tiers:", tiers)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            sys.exit(f"ERROR: [{mode} mode] {error}")
+  volumes:
+    - name: trusted-ca
+      configMap:
+        name: $(params.ca-bundle-configmap)
+        optional: true
