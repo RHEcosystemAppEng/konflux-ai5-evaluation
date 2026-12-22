@@ -1,11 +1,18 @@
 # aeh-skill-eval
 
-Version 4.0.0 evaluates an explicit array of skills through one installed
-`abeval batch` invocation. The CLI runs the existing single-skill workflow in
-sequence; configured plugin trees, MCP fixtures, tiers, policy, reporting, and
-PostgreSQL and S3 persistence are supported. Compass publication belongs in
-post-build integration after attestation verification. Separate pipeline runs may run
-concurrently. An empty list is a successful no-op.
+Version 4.0.0 evaluates an ordered inventory in one `abeval batch` invocation.
+Skills run sequentially. `n-concurrent` controls cases within a skill. Separate
+PipelineRuns may overlap. An empty inventory is a no-op.
+
+For [rh-sre](../../docs/examples/skills-evaluation-usage.md), use the paired
+CLI 0.8 and trial images. The runner packages evidence for OCI and Tekton
+Chains. The build reads Compass context separately. A
+[publication scenario](../../pipelines/compass-publication/compass-publication.yaml)
+can write facts after verification.
+
+When upgrading from Task 3.1.0, remove the evaluator's `compass-secret` and
+`compass-token-key`. Set `persist` to an empty string with CLI 0.8. The
+post-build publisher receives its own credentials. [Inspect the consuming bundle](../../docs/build-and-update.md#inspect-a-consumers-bundles).
 
 ## Steps
 
@@ -28,21 +35,30 @@ No shell skill loop, new controller, queue, or whole-batch automatic retry is us
 For a per-plugin Component, use the entire `SCRIPT_OUTPUT_ARRAY` inventory emitted by
 the official `run-script-oci-ta` preparation step and set `component-manifest` to
 `.konflux/package/manifest.json`. This verifies complete plugin coverage before
-attaching OCI evidence. An explicit evaluation image containing CLI 0.6.0 or
-newer is required; pin it by digest in consuming pipelines.
+attaching OCI evidence. Pin both runtime images by digest. The table lists Task defaults.
+
+For CLI 0.8, override the Pipeline's `persist: postgres` with `persist: ""`.
+This disables persistence but leaves the legacy Secret references in place.
+If you omit `database-secret` and `s3-secret`, the evaluation step still loads
+any matching keys from `ab-eval-db-credentials` and `minio-credentials`.
+
+To keep these credentials out of the step, set both parameters to a nonempty
+Secret name reserved for this purpose, such as `unused-evaluation-credentials`.
+Verify that no Secret with that name exists in the build namespace and keep
+it absent. The references are optional, so the step can start without it.
 
 | Parameter | Default | Purpose |
 |---|---|---|
 | `changed-skills` | `[]` | Ordered skill identifiers from the prepared plugin inventory. An empty list is a successful no-op. |
 | `submission-revision` | `Required` | Evaluated source commit SHA. |
 | `source-artifact` | `Required` | Trusted source artifact for the evaluated revision. |
-| `evaluation-image` | `Required` | Digest-pinned CLI 0.6.0+ image with both scanners, unchanged AEH runtime, model clients, and storage clients. |
+| `evaluation-image` | `Required` | Digest-pinned CLI runner with scanners, model clients and AEH. |
 | `component-manifest` | `Disabled` | Trusted-source-relative package manifest for complete plugin evidence. |
 | `tiers` | `1` | Evaluation tiers passed directly to the CLI: 1, 2, or 1,2. |
 | `n-concurrent` | `1` | Maximum AEH trial cases run concurrently by the CLI. |
 | `aeh-image` | `quay.io/ecosystem-appeng/agent-eval-harness:v1.0.2-trial@sha256:374b28704de8562ae2d6130d84d8d33d99db7dfe9680315034b10db5308cc983` | Trial image pullable by the workload cluster; used for Tier 2. |
-| `persist` | `Disabled` | Optional PostgreSQL and S3 persistence. OCI evidence attachment is controlled by image-url and image-digest. |
-| `persistence-required` | `true` | Treat selected publication failures as errors. |
+| `persist` | `Disabled` | Pass an empty string. CLI 0.8 rejects nonempty destinations. |
+| `persistence-required` | `true` | Legacy input. CLI 0.8 uses `fail-on-non-success` for the attachment gate. |
 | `image-url` | `Disabled` | Built component image repository for OCI report attachment. |
 | `image-digest` | `Disabled` | Built component image digest for OCI report attachment. |
 | `llm-secret` | `llm-credentials` | Konflux Secret containing api-key for local review and suite-level judging. |
@@ -50,7 +66,7 @@ newer is required; pin it by digest in consuming pipelines.
 | `llm-model` | `gemini-2.5-flash` | Submission and optional skill review model. |
 | `agent-api-base` | `Disabled` | Agent provider endpoint; for Claude through LiteLLM use the gateway root. |
 | `skill-review` | `false` | Enable advisory LLM skill review for every leg. |
-| `insecure-ssl` | `false` | Opt in to the internal endpoint TLS bypass for evaluations and the database route. Kubernetes API verification is unchanged; S3 has its own Secret setting. |
+| `insecure-ssl` | `false` | Controls evaluation endpoint TLS verification. Keep verification enabled. |
 | `submission-review` | `auto` | auto honors submission metadata; also accepts on or off. |
 | `continue-on-tier1-failure` | `false` | Run selected trials despite blocking static findings. |
 | `aeh-model-override` | `Disabled` | Override submission agent model. |
@@ -59,14 +75,22 @@ newer is required; pin it by digest in consuming pipelines.
 | `workload-namespace` | `agentic-plugins-evaluation` | Namespace on the workload cluster. |
 | `workload-credentials-secret` | `llm-credentials` | Existing workload Secret with native provider SDK environment keys. |
 | `workload-service-account` | `Disabled` | Trial service account; empty uses native AEH defaults. |
-| `database-secret` | `ab-eval-db-credentials` | Konflux Secret with database-url and optional database-tls-route-host. |
-| `s3-secret` | `minio-credentials` | Konflux Secret with endpoint-url, root-user, root-password, optional insecure-skip-tls-verify. |
-| `s3-bucket` | `ab-eval-reports` | S3 publication bucket. |
+| `database-secret` | `ab-eval-db-credentials` | Legacy input. CLI 0.8 has no database writer. |
+| `s3-secret` | `minio-credentials` | Legacy input. CLI 0.8 has no S3 writer. |
+| `s3-bucket` | `ab-eval-reports` | Legacy input. Unused by this runner. |
 | `ca-bundle-configmap` | `trusted-ca-bundle` | Optional Konflux ConfigMap with trusted CA bundle at ca-bundle.crt. |
 | `otel-exporter-endpoint` | `Disabled` | Optional OTLP/gRPC collector endpoint. |
 | `command-timeout` | `7200` | Timeout in seconds for each external AEH command. |
 | `timeout-retries` | `1` | Additional attempts for a timed-out AEH arm; 0-5, never retry verdict failures. |
 | `fail-on-non-success` | `true` | Fail after emission when static or required-publication gates fail. |
+
+### Model configuration
+
+The [GitHub push](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/.tekton/rh-sre-push.yaml) uses `llm-model` for GLM
+5.3 advisory reviews. Its [CVE control](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/submissions/rh-sre/cve-validation/eval-control.yaml)
+defines GLM 5.3 and medium effort for the trial and judges. The treatment
+inherits those settings. Omit agent and judge overrides to preserve the
+[profile settings](https://github.com/RHEcosystemAppEng/agentic_eval_flow/blob/skill-evaluator/Docs/submission-formats.md#models-and-effort).
 
 ## Results and workspaces
 
@@ -77,7 +101,7 @@ newer is required; pin it by digest in consuming pipelines.
 | `PLUGIN_EVALUATION` | Compact component identity, policy scores, and the digest of the full evaluator facts in the OCI report; empty for legacy batches. |
 | `TEST_OUTPUT_TIER_A` | Aggregate static result; unrequested tiers are excluded. |
 | `TEST_OUTPUT_TIER_B` | Aggregate informational trial result. |
-| `TEST_OUTPUT_PUBLICATION` | Aggregate application publication plus required OCI attachment. |
+| `TEST_OUTPUT_PUBLICATION` | OCI report attachment status for CLI 0.8. |
 | `batch-manifest` | Workspace-relative path to validated `summary.json`. |
 | `skill-reports-ARTIFACT_OUTPUTS` | Batch OCI referrer `{uri,digest}`; empty when not requested. |
 
@@ -89,12 +113,12 @@ for the full plugin inventory and its bounded timeout retries.
 
 Secrets and ConfigMap names are parameters. The workload kubeconfig is mounted
 read-only; workload credentials must already exist in that cluster with native
-SDK names. Konflux review, storage, and registry credentials retain their existing
+SDK names. Konflux review and registry credentials retain their existing
 contracts. The optional CA bundle is mounted from `ca-bundle-configmap`.
 
 ## Usage
 
-This fragment uses the preparation, build, and tier selection results from the
+This excerpt shows the CLI 0.8 values after overriding the Pipeline default. It uses the preparation, build, and tier selection results from the
 native per-plugin pipeline. [Reference pipeline](../../pipelines/plugin-component-build/plugin-component-build.yaml)
 
 ```yaml
@@ -122,8 +146,10 @@ native per-plugin pipeline. [Reference pipeline](../../pipelines/plugin-componen
       value: $(tasks.select-evaluation-tiers.results.tiers)
     - name: evaluation-image
       value: $(params.evaluation-image)
+    - name: aeh-image
+      value: $(params.trial-image)
     - name: persist
-      value: $(params.persist)
+      value: ''
     - name: image-url
       value: $(tasks.build-image-index.results.IMAGE_URL)
     - name: image-digest
@@ -132,12 +158,3 @@ native per-plugin pipeline. [Reference pipeline](../../pipelines/plugin-componen
     - name: source
       workspace: shared-workspace
 ```
-
-### PostgreSQL evidence schema v2
-
-With CLI 0.5.1, the batch invocation records the built component image as
-`ABEVAL_BUILT_IMAGE_REF=<image-url>@<image-digest>` for every evaluated skill when
-those inputs are supplied. This is separate from `aeh-image`, the trial runtime.
-The source revision is retained on every skill evaluation. The new PostgreSQL
-schema requires a fresh database; existing schema v1 tables are not modified or
-migrated. CLI 0.6.0 retains schema v2 and this image binding; select its runner explicitly by digest.

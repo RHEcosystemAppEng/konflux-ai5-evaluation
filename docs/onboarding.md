@@ -1,56 +1,57 @@
-# Onboard a native plugin Component
+# Connect a plugin build to the Task catalog
 
-One plugin maps to one Konflux Component, with scoped PR/push invocations.
-Use the native
-[plugin build Pipeline](../pipelines/plugin-component-build/plugin-component-build.yaml).
-Do not add a catalog-wide fanout, registered-SHA bot or a second market evaluator.
+Start with one registered Component, its approved output repository, a build service account, and the full Git revision to evaluate. Plugin owners can follow the source and tenant setup in the [owner onboarding guide](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/docs/native-plugin-publication.md). This page covers the handoff to the shared Tasks.
 
-## Developer team
+## 1. Inspect the actual consumer
 
-1. Provide the plugin manifest, ownership/lifecycle metadata, skill manifests and
-   authoring content. Select the plugin ID explicitly.
-2. Create the native Component/ImageRepository and normal PaC PR/push invocations.
-   Scope triggers to that plugin and relevant shared build inputs.
-3. Pin the build Pipeline bundle and the preparation, label selection,
-   evaluation, evidence-verification and context-collection Task bundles. Feed
-   every packaged skill into evaluation. The Pipeline uses standard Konflux image
-   build and scanning Tasks.
-4. Provision existing approved evaluation, registry, PostgreSQL and Compass
-   credentials through Secrets. Configure the actual Compass Secret key and
-   trusted CA. Never put credentials in source or Task parameters.
-5. Run Tier 1 by default. `evaluate` requests optional Tier 2; PRs disable
-   persistence and pushes require PostgreSQL/Compass persistence.
-6. Verify Chains records `SCRIPT_OUTPUT`, `PLUGIN_EVALUATION`,
-   `PLUGIN_VERIFICATION` and `COMPASS_CONTEXT` in signed image provenance.
-7. Configure official EC feedback scenarios using the managed team's policy.
-   Review per-skill scores, producer trust, coverage and market results.
+Open the PR **and** push PipelineRun. Read `spec.pipelineRef.params` for the Pipeline name, kind and bundle, and `spec.params` for the Task bundles and images. Compare the pinned producer set with the managed team's approved profile. Inspect the definitions as described in [the bundle runbook](build-and-update.md#inspect-a-consumers-bundles).
 
-## Managed release team
+The GitHub rh-sre example targets `main` from the repository root.
 
-Own the authoritative ECP and matching RPA in a managed namespace. Include the
-upstream EC rules plus reusable plugin Rego, approved producer/runtime digests,
-admitted source/image identities and reviewed market requirements. Build Tasks
-supply facts; they do not compare market thresholds.
+| Invocation | What to verify |
+|---|---|
+| [Pull request](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/.tekton/rh-sre-pull-request.yaml) | `tiers: '1'` skips label lookup. The candidate tag starts with `on-pr-`. |
+| [Push](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/.tekton/rh-sre-push.yaml) | `tiers: auto` looks up the merged PR. Add `evaluate` before merge to request both tiers. Reviews use GLM 5.3. The [submission](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/submissions/rh-sre/cve-validation/eval-control.yaml) supplies agent and judge settings. |
+| Both events | Pin the Pipeline and Task bundles and the runner, trial, tools and evidence images by digest. Set `persist` to the empty string. The CLI 0.8 runner rejects the Pipeline's `postgres` default. |
 
-Use a matching developer ReleasePlan with auto-release disabled during onboarding.
-Release a successful **push Snapshot** manually. The managed pipeline repeats
-strict verification with the official `verify-enterprise-contract` Task before
-accessing publication credentials. Git delivery opens a destination MR for review;
-it does not push to the target branch or merge the MR.
+Read the [runtime pins](https://github.com/RHEcosystemAppEng/agentic_eval_flow/blob/skill-evaluator/Docs/images.md#read-the-consumer-pins) from the
+two files. Supply your own Component identity, image repository, service
+account, registry access, CA and Secrets. The build namespace needs model
+access for reviews and a workload kubeconfig. Provider credentials for the
+agent must exist in the trial namespace. Compass context uses a read Secret.
 
-The release pipeline's optional per-skill report explains the official EC result.
-It does not replace EC or make eligibility decisions. Policy and release resource
-installation are maintained in the `plugin-pipeline` repository.
+The [internal renderer](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/konflux/render.py) generates GitLab metadata
+and a different PR filename. [Preview the differences](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/docs/CONSUMER-CONTRACT.md)
+before onboarding a GitHub source. Keep one PR definition.
 
-## Validation
+## 2. Check the handoffs
+
+| Producer | Input to the next Task |
+|---|---|
+| `prepare-plugin`, using upstream `run-script-oci-ta` | `SCRIPT_ARTIFACT` contains the source and `.konflux/package/manifest.json`. `SCRIPT_OUTPUT` describes the package and `SCRIPT_OUTPUT_ARRAY` lists every packaged skill. Use the entire array as `changed-skills`. |
+| Clone, image build and label selector | Feed the clone commit to `submission-revision`, prepared source to `source-artifact`, built image and digest to `image-url` and `image-digest`, and resolved tiers to `tiers`. The evaluation controller runs in `evaluation-image`. The Pipeline’s `trial-image` selects the Task's `aeh-image` for workload pods. |
+| `aeh-skill-eval` | `PLUGIN_EVALUATION` projects identity, coverage and scores. `skill-reports-ARTIFACT_OUTPUTS` identifies the digest-addressed report. Pass them as `evaluation-summary` and `report-artifact` to the verifier. Detailed per-skill files are retained in the report archive. |
+| Verifier and Compass collector | Look for `PLUGIN_VERIFICATION` and `COMPASS_CONTEXT` in signed build provenance. The collector needs the catalog read credential and trusted CA. The managed verifier reads the aggregation for this image and revision. |
+
+The example pins selector 0.3.0. The current Task keeps the plugin inputs and
+outputs and also supports a generic label check. Follow the [selector
+walkthrough](examples/skills-evaluation-usage.md#check-the-selector) and
+[verify the bundle](build-and-update.md#test-a-konflux-selector-bundle)
+before changing the digest. Keep the Pipeline's mapping to Task `source-url`.
+
+The build reads Compass context and records evidence. Writing facts requires a
+separate [publisher](../pipelines/compass-publication/compass-publication.yaml)
+and an opted-in push. This GitHub example ships neither the scenario nor its label.
+
+## 3. Observe the first run
+
+Using `oc` with build read access, set `KONFLUX_CONTEXT` to your authenticated cluster context, `DEV_NS` to the Component namespace and `PLUGIN_ID` to the Component name. Get the build name, then set `BUILD` to that PipelineRun.
 
 ```sh
-hack/checkton-local.sh
-hack/missing-ta-tasks.sh
+oc --context="$KONFLUX_CONTEXT" -n "$DEV_NS" get pipelineruns \
+  -l "appstudio.openshift.io/component=$PLUGIN_ID" --sort-by=.metadata.creationTimestamp
+oc --context="$KONFLUX_CONTEXT" -n "$DEV_NS" get taskruns \
+  -l "tekton.dev/pipelineRun=$BUILD" -L tekton.dev/pipelineTask
 ```
 
-See the [shared CI integration-test guide](../SHARED-CI.md#task-validation-and-integration-tests)
-for running Tekton test Pipelines.
-For live onboarding, verify signed evidence, required persistence acknowledgements,
-official EC rejection cases and managed delivery in the owning deployment.
-Do not infer publication readiness from an evaluator's Task status alone.
+Expect the PR to evaluate the complete inventory at Tier 1. For a push, compare the selected tiers, OCI receipt, image digest and optional post-build integrations with the consumer definition. For a missing Tier 2 result, inspect the label lookup for the exact SHA and branch, then check that every selected skill has a valid submission. For a report binding failure, check the prepared inventory, image digest and report referrer on the evaluator and verifier TaskRuns. Confirm Chains provenance and EC results before handing the push Snapshot to the release team. [Inspect a report](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/docs/evaluation-pipelines.md). [Release procedure and EC diagnostics](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/RUNBOOK.md)
