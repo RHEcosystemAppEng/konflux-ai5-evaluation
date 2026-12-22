@@ -69,13 +69,12 @@ flowchart LR
   server's ServiceAccount `mcp-eval-<server>-sa` and the namespace label name the
   same component; that match is what the admission policies enforce. A
   ServiceAccount can create namespaces only with its own `<server>` in the label,
-  change and delete only namespaces labeled with it, and bind the access role,
-  to itself, only inside them. One server cannot read or change another server's
+  delete only namespaces labeled with it, and create RoleBindings
+  only inside them. One server cannot read or change another server's
   runs.
-- Each run namespace is network-isolated: `create-namespace` installs default-deny
-  ingress and egress NetworkPolicies, then opens only DNS, the declared
-  endpoints and the evaluator-to-MCP path. Host networking is denied by an
-  admission policy. See [Network isolation](#6-network-isolation).
+- Run namespaces cannot reach the rest of the cluster, and all traffic is
+  denied by default; `create-namespace` opens only what the run needs. See
+  [Network isolation](#6-network-isolation).
 - LLM and Compass credentials are stored only on the target cluster. The
   tasks copy them from `mcp-eval-secrets` into the per-run namespace at run time. All
   servers can read the shared Secrets; the copies in a run namespace are
@@ -164,11 +163,10 @@ every server, and they reject any other ServiceAccount in `mcp-eval`, such as
 The first policy lets a ServiceAccount create a namespace only if its name starts
 with `mcp-eval-` and it carries the labels `abevalflow/server=<server>` and
 `abevalflow/type=mcp-eval`. The second label is what the
-[host-network policy](#6-network-isolation) selects on, so it cannot be left out. It
-lets the ServiceAccount change or delete a namespace only if the server label
-already names it, and never lets it change the labels. The labels are
-trustworthy because this policy requires them at creation and the ServiceAccount
-cannot edit them afterwards.
+[network isolation policies](#6-network-isolation) select on, so it cannot be left
+out. It lets the ServiceAccount delete a namespace only if it has the same name
+prefix and labels. The labels are trustworthy because this policy requires them
+at creation and the ServiceAccount cannot edit them afterwards.
 
 ```yaml
 apiVersion: admissionregistration.k8s.io/v1
@@ -183,7 +181,7 @@ spec:
     resourceRules:
     - apiGroups: [""]
       apiVersions: [v1]
-      operations: [CREATE, UPDATE, DELETE]
+      operations: [CREATE, DELETE]
       resources: [namespaces]
   matchConditions:
   - name: only-server-service-accounts
@@ -195,32 +193,24 @@ spec:
     expression: >-
       variables.saName.matches("^mcp-eval-.+-sa$")
         ? variables.saName.substring(9, variables.saName.size() - 3) : ""
-  - name: newOwner
-    expression: >-
-      request.operation != "DELETE" && has(object.metadata.labels) &&
-      "abevalflow/server" in object.metadata.labels
-        ? object.metadata.labels["abevalflow/server"] : ""
-  - name: oldOwner
-    expression: >-
-      request.operation != "CREATE" && has(oldObject.metadata.labels) &&
-      "abevalflow/server" in oldObject.metadata.labels
-        ? oldObject.metadata.labels["abevalflow/server"] : ""
+  # The namespace being created, or the one being deleted
+  - name: ns
+    expression: 'request.operation == "CREATE" ? object : oldObject'
   validations:
   - expression: variables.server != ""
     message: "only ServiceAccounts named mcp-eval-<server>-sa may manage evaluation namespaces"
-  - expression: request.operation == "DELETE" || variables.newOwner == variables.server
-    message: "a server ServiceAccount must label its namespaces abevalflow/server=<server>"
+  - expression: variables.ns.metadata.name.startsWith("mcp-eval-")
+    message: "a server ServiceAccount may only create or delete namespaces named mcp-eval-*"
   - expression: >-
-      request.operation == "DELETE" ||
-      (has(object.metadata.labels) && "abevalflow/type" in object.metadata.labels &&
-       object.metadata.labels["abevalflow/type"] == "mcp-eval")
-    message: "a server ServiceAccount must label its namespaces abevalflow/type=mcp-eval"
-  - expression: request.operation == "CREATE" || variables.oldOwner == variables.server
-    message: "a server ServiceAccount may only change or delete namespaces it owns"
+      has(variables.ns.metadata.labels) &&
+      "abevalflow/server" in variables.ns.metadata.labels &&
+      variables.ns.metadata.labels["abevalflow/server"] == variables.server
+    message: "a server ServiceAccount may only create or delete namespaces labeled abevalflow/server=<server>"
   - expression: >-
-      request.operation == "DELETE" ||
-      object.metadata.name.startsWith("mcp-eval-")
-    message: "a server ServiceAccount may only create namespaces named mcp-eval-*"
+      has(variables.ns.metadata.labels) &&
+      "abevalflow/type" in variables.ns.metadata.labels &&
+      variables.ns.metadata.labels["abevalflow/type"] == "mcp-eval"
+    message: "a server ServiceAccount may only create or delete namespaces labeled abevalflow/type=mcp-eval"
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -233,10 +223,11 @@ spec:
   validationActions: [Deny]
 ```
 
-The second policy limits RoleBindings to what `create-namespace` does: bind
-`mcp-eval-ephemeral-access-cr` to the server's own ServiceAccount, inside a
-namespace that server owns. Without it a ServiceAccount could grant itself
-Secret and workload access in `kube-system` or in another server's run
+The second policy limits RoleBindings to namespaces the server owns, and to
+two kinds: `create-namespace` binding `mcp-eval-ephemeral-access-cr` to the
+server's own ServiceAccount, and charts binding their own Role to
+ServiceAccounts in the same namespace. Without it a ServiceAccount could grant
+itself Secret and workload access in `kube-system` or in another server's run
 namespace.
 
 ```yaml
@@ -252,7 +243,7 @@ spec:
     resourceRules:
     - apiGroups: [rbac.authorization.k8s.io]
       apiVersions: [v1]
-      operations: [CREATE, UPDATE]
+      operations: [CREATE]
       resources: [rolebindings]
   matchConditions:
   - name: only-server-service-accounts
@@ -274,18 +265,25 @@ spec:
     message: "only ServiceAccounts named mcp-eval-<server>-sa may manage evaluation namespaces"
   - expression: >-
       variables.namespaceOwner == variables.server &&
-      request.namespace.startsWith("mcp-eval-")
-    message: "a server ServiceAccount may only create RoleBindings in namespaces it owns"
+      request.namespace.startsWith("mcp-eval-") &&
+      has(namespaceObject.metadata.labels) &&
+      "abevalflow/type" in namespaceObject.metadata.labels &&
+      namespaceObject.metadata.labels["abevalflow/type"] == "mcp-eval"
+    message: "a server ServiceAccount may only create RoleBindings in run namespaces it owns"
   - expression: >-
-      object.roleRef.kind == "ClusterRole" &&
-      object.roleRef.name == "mcp-eval-ephemeral-access-cr"
-    message: "a server ServiceAccount may only bind the ClusterRole mcp-eval-ephemeral-access-cr"
-  - expression: >-
-      has(object.subjects) && object.subjects.size() == 1 &&
-      object.subjects[0].kind == "ServiceAccount" &&
-      object.subjects[0].name == variables.saName &&
-      object.subjects[0].namespace == "mcp-eval"
-    message: "a server ServiceAccount may only bind the role to itself"
+      (object.roleRef.kind == "ClusterRole" &&
+        object.roleRef.name == "mcp-eval-ephemeral-access-cr" &&
+        has(object.subjects) && object.subjects.size() == 1 &&
+        object.subjects[0].kind == "ServiceAccount" &&
+        object.subjects[0].name == variables.saName &&
+        object.subjects[0].namespace == "mcp-eval") ||
+      (object.roleRef.kind == "Role" &&
+        has(object.subjects) && object.subjects.size() > 0 &&
+        object.subjects.all(s, s.kind == "ServiceAccount" &&
+          (!has(s.namespace) || s.namespace == request.namespace)))
+    message: >-
+      a server ServiceAccount may only bind mcp-eval-ephemeral-access-cr to
+      itself, or a Role to ServiceAccounts in the same namespace
 ---
 apiVersion: admissionregistration.k8s.io/v1
 kind: ValidatingAdmissionPolicyBinding
@@ -324,9 +322,12 @@ rules:
 - apiGroups: [batch]
   resources: [jobs]
   verbs: [get, list, create, delete]
+- apiGroups: [rbac.authorization.k8s.io]
+  resources: [roles]
+  verbs: [get, create]
 - apiGroups: [networking.k8s.io]
   resources: [networkpolicies]
-  verbs: [get, list, create, update, patch, delete]
+  verbs: [get, list, create]
 - apiGroups: [""]
   resources: [resourcequotas, limitranges]
   verbs: [get, list, create, update, patch, delete]
@@ -432,45 +433,180 @@ oc create secret generic mcp-eval-ca --namespace=mcp-eval-secrets \
 
 ### 6. Network isolation
 
-`create-namespace` installs default-deny NetworkPolicies in every run namespace
-and opens only the endpoints listed in the `egress-endpoints` key of the
-[Secrets](#5-secrets). Before the first run:
+Run pods are isolated by three kinds of policy:
 
-- Use a CNI that enforces NetworkPolicy. Otherwise the policies are ignored.
-- Install this admission policy once. NetworkPolicies do not apply to pods on
-  the host network, so it rejects them in run namespaces (labeled
-  `abevalflow/type=mcp-eval`):
+- **AdminNetworkPolicy (ANP), cluster-wide:** blocks egress from run namespaces
+  into the rest of the cluster. NetworkPolicies cannot override it.
+- **BaselineAdminNetworkPolicy (BANP), cluster-wide:** denies all ingress and
+  egress by default.
+- **NetworkPolicies, per run namespace:** `create-namespace` installs a
+  default-deny policy, then opens DNS, the evaluator-to-MCP path, traffic
+  between the chart pods, and the declared endpoints: the `egress-endpoints`
+  key of the maintainers' [Secrets](#5-secrets), and the `backend-endpoints`
+  and `openapi-endpoints` keys of the owner's `mcp-endpoints` Secret.
 
-```yaml
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicy
-metadata:
-  name: mcp-eval-deny-host-network
-spec:
-  failurePolicy: Fail
-  matchConstraints:
-    resourceRules:
-      - apiGroups: [""]
-        apiVersions: ["v1"]
-        operations: ["CREATE", "UPDATE"]
-        resources: ["pods"]
-        scope: Namespaced
-  validations:
-    - expression: "!has(object.spec.hostNetwork) || !object.spec.hostNetwork"
-      message: Host networking is forbidden in MCP evaluation namespaces.
----
-apiVersion: admissionregistration.k8s.io/v1
-kind: ValidatingAdmissionPolicyBinding
-metadata:
-  name: mcp-eval-deny-host-network
-spec:
-  policyName: mcp-eval-deny-host-network
-  validationActions: [Deny]
-  matchResources:
-    namespaceSelector:
-      matchLabels:
-        abevalflow/type: mcp-eval
-```
+The BANP and the default-deny NetworkPolicy are two layers of the same
+default; only the NetworkPolicy also blocks ingress from outside the cluster.
+Server ServiceAccounts cannot change the ANP or BANP, and can create but not
+change or delete NetworkPolicies. A kubeconfig holder can still add
+NetworkPolicies that open external egress. That is acceptable, because owners
+choose their own backends; the ANP keeps the cluster itself out of reach.
+
+Requirements:
+
+- OpenShift 4.17 or later with OVN-Kubernetes.
+- Only cluster-admins and server ServiceAccounts may set the `abevalflow/type`
+  namespace label, which both cluster policies select on. The namespace guard
+  enforces this for server ServiceAccounts.
+- MCP backends must run outside the cluster, or in the run namespace itself.
+
+Install these once:
+
+1. **ANP.** The first rule passes DNS on to the NetworkPolicies. The others
+   deny egress to every non-run namespace, to all nodes (API server, kubelets,
+   routers) and to the cloud metadata address. An ANP cannot select "the same
+   namespace", so traffic between run namespaces is blocked by the BANP and
+   the receiving namespace's NetworkPolicies instead.
+
+   ```yaml
+   apiVersion: policy.networking.k8s.io/v1alpha1
+   kind: AdminNetworkPolicy
+   metadata:
+     name: mcp-eval-cluster-isolation
+     labels:
+       app.kubernetes.io/name: mcp-eval
+   spec:
+     # Lower numbers take precedence. Pick a priority no other ANP uses, and
+     # check that no ANP with a lower number allows or passes egress from run
+     # namespaces.
+     priority: 50
+     subject:
+       namespaces:
+         matchLabels:
+           abevalflow/type: mcp-eval
+     egress:
+     # Must match the dns-namespace and dns-port parameters of create-namespace
+     - name: pass-dns
+       action: Pass
+       to:
+       - namespaces:
+           matchLabels:
+             kubernetes.io/metadata.name: openshift-dns
+       ports:
+       - portNumber:
+           protocol: UDP
+           port: 5353
+       - portNumber:
+           protocol: TCP
+           port: 5353
+     - name: deny-other-namespaces
+       action: Deny
+       to:
+       - namespaces:
+           matchExpressions:
+           - key: abevalflow/type
+             operator: NotIn
+             values: [mcp-eval]
+     - name: deny-nodes
+       action: Deny
+       to:
+       - nodes: {}
+     - name: deny-cloud-metadata
+       action: Deny
+       to:
+       - networks:
+         - 169.254.169.254/32
+   ```
+
+2. **BANP.** It also covers run namespaces before their NetworkPolicies exist,
+   and namespaces created without any. A cluster has at most one BANP, named
+   `default`. If yours already exists, add these rules only if its subject
+   selects just run namespaces, and place them before any Allow rule that
+   matches the same traffic. Otherwise, run namespaces created without
+   NetworkPolicies are not denied by default (the ANP still blocks the
+   cluster).
+
+   ```yaml
+   apiVersion: policy.networking.k8s.io/v1alpha1
+   kind: BaselineAdminNetworkPolicy
+   metadata:
+     name: default
+     labels:
+       app.kubernetes.io/name: mcp-eval
+   spec:
+     subject:
+       namespaces:
+         matchLabels:
+           abevalflow/type: mcp-eval
+     ingress:
+     - name: mcp-eval-default-deny-ingress
+       action: Deny
+       from:
+       - namespaces: {}
+     egress:
+     - name: mcp-eval-default-deny-egress
+       action: Deny
+       to:
+       - namespaces: {}
+       - nodes: {}
+       - networks:
+         - 0.0.0.0/0
+         - ::/0
+   ```
+
+3. **Admission policy: no host access.** None of the policies above apply
+   to host-network pods, so this rejects them in run namespaces. It also
+   rejects the other ways a pod can reach the node: `hostPath` volumes,
+   privileged containers, and the host PID and IPC namespaces. OpenShift's
+   default `restricted-v2` SCC already rejects these; the policy keeps them
+   blocked even if a run pod is admitted under a more permissive SCC.
+
+   ```yaml
+   apiVersion: admissionregistration.k8s.io/v1
+   kind: ValidatingAdmissionPolicy
+   metadata:
+     name: mcp-eval-deny-host-access
+   spec:
+     failurePolicy: Fail
+     matchConstraints:
+       resourceRules:
+         - apiGroups: [""]
+           apiVersions: ["v1"]
+           operations: ["CREATE", "UPDATE"]
+           resources: ["pods"]
+           scope: Namespaced
+     variables:
+       - name: containers
+         expression: >-
+           object.spec.containers +
+           (has(object.spec.initContainers) ? object.spec.initContainers : []) +
+           (has(object.spec.ephemeralContainers) ? object.spec.ephemeralContainers : [])
+     validations:
+       - expression: "!has(object.spec.hostNetwork) || !object.spec.hostNetwork"
+         message: Host networking is forbidden in MCP evaluation namespaces.
+       - expression: "!has(object.spec.hostPID) || !object.spec.hostPID"
+         message: The host PID namespace is forbidden in MCP evaluation namespaces.
+       - expression: "!has(object.spec.hostIPC) || !object.spec.hostIPC"
+         message: The host IPC namespace is forbidden in MCP evaluation namespaces.
+       - expression: "!has(object.spec.volumes) || object.spec.volumes.all(v, !has(v.hostPath))"
+         message: hostPath volumes are forbidden in MCP evaluation namespaces.
+       - expression: >-
+           variables.containers.all(c, !has(c.securityContext) ||
+           !has(c.securityContext.privileged) || !c.securityContext.privileged)
+         message: Privileged containers are forbidden in MCP evaluation namespaces.
+   ---
+   apiVersion: admissionregistration.k8s.io/v1
+   kind: ValidatingAdmissionPolicyBinding
+   metadata:
+     name: mcp-eval-deny-host-access
+   spec:
+     policyName: mcp-eval-deny-host-access
+     validationActions: [Deny]
+     matchResources:
+       namespaceSelector:
+         matchLabels:
+           abevalflow/type: mcp-eval
+   ```
 
 ## Onboarding an MCP server
 

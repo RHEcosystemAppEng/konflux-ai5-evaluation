@@ -200,6 +200,24 @@ spec:
               fi
               echo "RoleBinding verified successfully"
 
+              # The access role may create NetworkPolicies but not change or
+              # remove the ones create-namespace installs.
+              if [ "$(kubectl auth can-i create networkpolicies -n "${NAMESPACE_NAME}")" != "yes" ]; then
+                echo "FAIL: ServiceAccount cannot create NetworkPolicies"
+                exit 1
+              fi
+              for VERB in update patch delete; do
+                if kubectl auth can-i "$VERB" networkpolicies -n "${NAMESPACE_NAME}" >/dev/null; then
+                  echo "FAIL: ServiceAccount can $VERB NetworkPolicies"
+                  exit 1
+                fi
+              done
+              if kubectl delete networkpolicy mcp-eval-default-deny -n "${NAMESPACE_NAME}" 2>/dev/null; then
+                echo "FAIL: ServiceAccount deleted mcp-eval-default-deny"
+                exit 1
+              fi
+              echo "NetworkPolicy permissions verified: create only"
+
           - name: check-network
             image: bitnami/kubectl:latest
             env:
@@ -229,6 +247,10 @@ spec:
                   Thread(target=server.serve_forever, daemon=True).start()
               sleep(900)
               '
+              # A second chart pod, to check that chart pods can reach each other.
+              kubectl run mcp-peer -n "$NAMESPACE_NAME" --labels=abevalflow/role=mcp \
+                --image=registry.access.redhat.com/ubi9/python-312:latest --restart=Never --command -- \
+                python3 -c 'import time; time.sleep(900)'
               for ROLE in behavioral conformance publisher outsider unlabeled; do
                 LABELS=()
                 if [ "$ROLE" != unlabeled ]; then
@@ -257,7 +279,7 @@ spec:
                           time.sleep(1)
               PY
 
-              for ROLE in mcp behavioral conformance publisher outsider unlabeled cross-namespace; do
+              for ROLE in mcp mcp-peer behavioral conformance publisher outsider unlabeled cross-namespace; do
                 POD="$ROLE"
                 SOURCE_NAMESPACE="$NAMESPACE_NAME"
                 if [ "$ROLE" = cross-namespace ]; then
@@ -287,6 +309,7 @@ spec:
               checks = {
                   "mcp": [(backend, 8080, True), (backend, 8081, False),
                           (backend, 8082, False), (backend, 8083, False), (backend, 8084, False)],
+                  "mcp-peer": [(mcp, 8080, True), (mcp, 8081, True), (backend, 8084, False)],
                   "behavioral": [(mcp, 8080, True), (backend, 8081, True),
                                  (backend, 8085, True), (backend, 8084, False),
                                  (backend, 8080, False), (backend, 8082, False), (mcp, 8081, False)],
