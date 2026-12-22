@@ -183,6 +183,7 @@ spec:
         from urllib.request import Request, urlopen
 
         generic = bool(env["GIT_URL"] or env["TARGET_LABEL"])
+        full_sha = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 
         def parse_url(value, allow_ssh=False):
             if allow_ssh and re.fullmatch(r"git@[^/:]+:.+", value):
@@ -285,11 +286,11 @@ spec:
             return rows
 
         def request_status(item, provider):
-            state = item["state"]
+            state = item.get("state")
             valid = ("open", "closed") if provider == "github" else ("opened", "closed", "merged", "locked")
             if state not in valid:
                 raise ValueError("Invalid PR/MR status")
-            if provider == "github" and item["merged_at"] is not None:
+            if provider == "github" and state == "closed" and item["merged_at"] is not None:
                 datetime.fromisoformat(item["merged_at"])
                 return "merged"
             return "open" if state == "opened" else state
@@ -332,18 +333,27 @@ spec:
             return has_label(item, provider, env["TARGET_LABEL"])
 
         def matches(row, provider, project, sha, branch):
+            if request_status(row, provider) != "merged":
+                return False
             if provider == "github":
-                if row.get("state") != "closed" or not row.get("merged_at") or row.get("merge_commit_sha") != sha:
-                    return False
                 base = row["base"]
                 name = base["repo"]["full_name"]
-                if not isinstance(base["ref"], str) or not isinstance(name, str):
-                    raise ValueError("Invalid GitHub base repository or branch")
-                return base["ref"] == branch and name.casefold() == project.casefold()
-            commits = (row.get("merge_commit_sha"), row.get("squash_commit_sha"))
-            if not any(commits):
-                commits = (row.get("sha") or (row.get("diff_refs") or {}).get("head_sha"),)
-            return row.get("state") == "merged" and row.get("target_branch") == branch and sha in commits
+                if not isinstance(name, str) or not name:
+                    raise ValueError("Invalid GitHub base repository")
+                same_repo = name.casefold() == project.casefold()
+                target = base["ref"]
+                commits = [row.get("merge_commit_sha")]
+            else:
+                same_repo = True  # GitLab scopes the lookup to the target project.
+                target = row.get("target_branch")
+                commits = [row[k] for k in ("merge_commit_sha", "squash_commit_sha") if row.get(k) is not None]
+                if not commits:  # GitLab fast-forward merge
+                    commits = [row.get("sha") or (row.get("diff_refs") or {}).get("head_sha")]
+            if not isinstance(target, str) or not target:
+                raise ValueError("Invalid target branch on merged PR/MR")
+            if any(not isinstance(commit, str) or not full_sha.fullmatch(commit) for commit in commits):
+                raise ValueError("Invalid commit SHA on merged PR/MR")
+            return same_repo and target == branch and sha in commits
 
         def sources():
             url = env["MIRROR_SOURCE"] or env["SOURCE_URL"]
@@ -367,7 +377,7 @@ spec:
             if tiers != "auto":
                 raise ValueError("Set tiers to auto, 1 or 1,2")
             sha, branch = env["CURRENT_SHA"], env["TARGET_BRANCH"]
-            if not branch or not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", sha):
+            if not branch or not full_sha.fullmatch(sha):
                 raise ValueError(
                     "tiers=auto requires current-sha (full commit SHA) and target-branch. "
                     "For explicit tiers, set tiers=1 or tiers=1,2. "

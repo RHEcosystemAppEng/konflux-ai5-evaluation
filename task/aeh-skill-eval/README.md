@@ -36,9 +36,16 @@ For a per-plugin Component, use the entire `SCRIPT_OUTPUT_ARRAY` inventory emitt
 the official `run-script-oci-ta` preparation step and set `component-manifest` to
 `.konflux/package/manifest.json`. This verifies complete plugin coverage before
 attaching OCI evidence. Pin both runtime images by digest. The table lists Task defaults.
-The Pipeline has its own defaults, including `persist: postgres`. Override it
-with an empty string for CLI 0.8. Legacy Secret parameters remain in the Task
-interface. Omit those credentials for this workflow.
+
+For CLI 0.8, override the Pipeline's `persist: postgres` with `persist: ""`.
+This disables persistence but leaves the legacy Secret references in place.
+If you omit `database-secret` and `s3-secret`, the evaluation step still loads
+any matching keys from `ab-eval-db-credentials` and `minio-credentials`.
+
+To keep these credentials out of the step, set both parameters to a nonempty
+Secret name reserved for this purpose, such as `unused-evaluation-credentials`.
+Verify that no Secret with that name exists in the build namespace and keep
+it absent. The references are optional, so the step can start without it.
 
 | Parameter | Default | Purpose |
 |---|---|---|

@@ -478,6 +478,21 @@ class PluginTierTests(unittest.TestCase):
         self.check("1", *(response(wrong) for _ in range(3)), MIRROR_SOURCE=self.gitlab)
         self.check("1,2", response([]), response([self.mr]), SOURCE_URL=self.gitlab)
 
+    def test_malformed_requests_fail_before_retry_or_tier_selection(self):
+        for source, valid in ((self.github, self.pr), (self.gitlab, self.mr)):
+            for invalid in ({}, {"state": "unknown"}, dict(valid, merge_commit_sha=None),
+                            dict(valid, merge_commit_sha="invalid")):
+                with self.subTest(source=source, row=invalid):
+                    self.check(None, response([invalid]), SOURCE_URL=source)
+            self.check(None, response([valid, {}]), SOURCE_URL=source)
+        self.check(None, response([{"state": "closed"}]))
+        self.check(None, response([dict(self.pr, base=dict(self.pr["base"], ref=""))]))
+        self.check(None, response([dict(self.mr, target_branch=None)]), SOURCE_URL=self.gitlab)
+
+    def test_valid_nonmatches_do_not_require_merge_fields(self):
+        self.check("1", response([{"state": "open"}, {"state": "closed", "merged_at": None}]))
+        self.check("1", *(response([{"state": "opened"}]) for _ in range(3)), SOURCE_URL=self.gitlab)
+
     def test_legacy_fallback_only_without_urls(self):
         calls = self.check("1,2", response([]), response([]), response([]), response([self.pr]),
                            SOURCE_URL="", GITHUB_UPSTREAM_REPOSITORY="org/plugin")
@@ -505,9 +520,14 @@ class PluginTierTests(unittest.TestCase):
         self.check(None, TimeoutError(), MIRROR_SOURCE=self.gitlab)
         self.check(None, response([dict(self.pr, labels="evaluate")]))
         self.check(None, response([dict(self.pr, base={})]))
-        for message, expected in ((f"No commit found for SHA: {self.sha}", "1"), ("other error", None)):
+
+    def test_only_exact_missing_commit_on_first_github_page_is_a_nonmatch(self):
+        missing = f"No commit found for SHA: {self.sha}"
+        for message, expected in ((missing, "1"), ("No commit found for SHA: other", None), ("other error", None)):
             error = urllib.error.HTTPError(self.github, 422, "fixture", {}, response({"message": message}))
             self.check(expected, error, SOURCE_URL=self.gitlab, MIRROR_SOURCE=self.github)
+        error = urllib.error.HTTPError(self.github, 422, "fixture", {}, response({"message": missing}))
+        self.check(None, response([], Link='<https://api.github.com/next>; rel="next"'), error)
 
 
 if __name__ == "__main__":

@@ -16,8 +16,10 @@ yq -r '.spec.params[] | select(.name == "evaluation-image" or .name == "trial-im
 
 Check the embedded Task's version, parameters, steps and results. Repeat for the
 PR manifest. The [rh-sre example](onboarding.md#1-inspect-the-actual-consumer)
-uses `plugin-component-build` 2.0.0, `aeh-skill-eval` 4.0.0, `check-pr-label`
+pins `plugin-component-build` 2.0.0, `aeh-skill-eval` 4.0.0, `check-pr-label`
 0.3.0, `verify-plugin-evidence` 1.0.0 and `collect-plugin-context` 1.0.0.
+These versions describe that example. For a replacement selector, verify
+that the bundle accepts `source-url` and `mirror-source` and returns `tiers`.
 The Pipeline maps `trial-image` to `aeh-image`. The [evaluator runbook](https://github.com/RHEcosystemAppEng/agentic_eval_flow/blob/skill-evaluator/Docs/images.md)
 explains how to check the runtime pair.
 
@@ -49,6 +51,7 @@ after the build succeeds. It reads Quay and leaves the consumer untouched.
   TASK=$(mktemp)
   tkn bundle list "$BUNDLE" task check-pr-label -o yaml > "$TASK"
   yq -er '.metadata.labels["app.kubernetes.io/version"]' "$TASK"
+  yq -er '.spec.params[].name' "$TASK"
   yq -er '.spec.results[].name' "$TASK"
   echo "$BUNDLE"
 )

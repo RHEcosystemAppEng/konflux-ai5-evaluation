@@ -134,8 +134,12 @@ The Task matches only merged changes for the exact build SHA and target branch.
 GitLab supports merge, squash and fast-forward commit identities, with a short
 retry while a push webhook can precede the MR state update. A GitHub PR must
 target the configured repository. A lookup with no matching change selects
-Tier 1. API and TLS errors, invalid responses, and ambiguous matches fail the
-Task.
+Tier 1. Malformed responses, ambiguous matches and TLS errors fail the Task.
+
+In `auto` mode, one API error counts as no match. If the first GitHub page
+returns HTTP 422 with `No commit found for SHA: <current-sha>` for the exact
+build SHA, the Task selects Tier 1. For a mirror, check whether the upstream
+repository has received that commit. Other API errors fail the Task.
 
 The Task writes `tiers` (`1` or `1,2`) and `should-evaluate` (`true` when Tier 2
 is selected). Apply the label before merging. To run both tiers later for the

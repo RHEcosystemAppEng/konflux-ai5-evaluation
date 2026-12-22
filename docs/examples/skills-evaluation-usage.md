@@ -7,7 +7,12 @@ bundles by digest. Editing a Task on `main` leaves those pins unchanged.
 | Event | `tiers` | What the selected bundle does |
 |---|---|---|
 | Matching pull request targeting `main` | `'1'` | Run Tier 1 without a label lookup. |
-| Matching push to `main` | `auto` | Find the merged PR for this commit and branch. A matching `evaluate` label requests `1,2`. A successful lookup without a match selects `1`. A failed lookup stops the build. |
+| Matching push to `main` | `auto` | Find the merged PR for this commit and branch. A matching `evaluate` label requests `1,2`. A successful lookup without a match selects `1`. |
+
+If the first GitHub page returns HTTP 422 with `No commit found for SHA: <current-sha>`
+for the build SHA, the selector chooses Tier 1. Check whether the selected
+repository has the commit, especially when using a mirror. Other lookup
+errors stop the build.
 
 ## Follow the data
 
