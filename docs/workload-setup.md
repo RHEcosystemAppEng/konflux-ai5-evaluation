@@ -20,7 +20,7 @@ Use the tenant’s Secret provisioning process. Give trial pods only the credent
 
 ## Configure EnMaaS or another provider
 
-The [rh-sre push](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9d7589a95411f2931d15bf75d20d027545c014ca/.tekton/rh-sre-push.yaml) uses EnMaaS with GLM 5.3. The agent writes an answer, judges score it, and optional reviews assess the skill and submission. These roles can use different models.
+The [rh-sre push](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9fe17c24c1dfd4063ea8dad32af22f0a02d540b8/.tekton/rh-sre-push.yaml) uses EnMaaS with GLM 5.3. The agent writes an answer, judges score it, and optional reviews assess the skill and submission. These roles can use different models.
 
 Merge these entries into the push PipelineRun’s `spec.params` by name. Replace sample Secret names, workload settings and endpoints with the ones your operators provisioned. Do not duplicate parameters already in the file.
 
@@ -55,7 +55,7 @@ Merge these entries into the push PipelineRun’s `spec.params` by name. Replace
 
 Start with one concurrent case while checking quota. Both reviews can make model calls on a Tier 1 push. Leave the PR reviews off for the static test when policy permits.
 
-For EnMaaS, the example agent uses the gateway root and the review client uses the `/v1` endpoint. The Task also uses `llm-api-base` for the judge client. Set the workload endpoints to match the corresponding provider. Check the [control profile](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9d7589a95411f2931d15bf75d20d027545c014ca/submissions/rh-sre/system-context/eval-control.yaml) for the model names.
+For EnMaaS, the example agent uses the gateway root and the review client uses the `/v1` endpoint. The Task also uses `llm-api-base` for the judge client. Set the workload endpoints to match the corresponding provider. Check the [control profile](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9fe17c24c1dfd4063ea8dad32af22f0a02d540b8/submissions/rh-sre/system-context/eval-control.yaml) for the model names.
 
 ```yaml
 models:

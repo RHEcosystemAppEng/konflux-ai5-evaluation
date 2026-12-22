@@ -61,13 +61,13 @@ Each **PipelineRun** describes one execution of the shared build pipeline. A **T
 
 | Invocation | What to verify |
 |---|---|
-| [Pull request](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9d7589a95411f2931d15bf75d20d027545c014ca/.tekton/rh-sre-pull-request.yaml) | `tiers: '1'` skips label lookup. The candidate tag starts with `on-pr-`. |
-| [Push](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9d7589a95411f2931d15bf75d20d027545c014ca/.tekton/rh-sre-push.yaml) | `tiers: auto` looks up the merged PR. Add `evaluate` before merge to request both tiers. Reviews use GLM 5.3. The [submission](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9d7589a95411f2931d15bf75d20d027545c014ca/submissions/rh-sre/cve-validation/eval-control.yaml) supplies agent and judge settings. |
+| [Pull request](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9fe17c24c1dfd4063ea8dad32af22f0a02d540b8/.tekton/rh-sre-pull-request.yaml) | `tiers: '1'` skips label lookup. The candidate tag starts with `on-pr-`. |
+| [Push](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9fe17c24c1dfd4063ea8dad32af22f0a02d540b8/.tekton/rh-sre-push.yaml) | `tiers: auto` looks up the merged PR. Add `evaluate` before merge to request both tiers. Reviews use GLM 5.3. The [submission](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9fe17c24c1dfd4063ea8dad32af22f0a02d540b8/submissions/rh-sre/cve-validation/eval-control.yaml) supplies agent and judge settings. |
 | Both events | Pin the Pipeline and Task bundles and the runner, trial and [shared tools image](#choose-the-plugin-tools-image) by digest. Set `persist` to the empty string. The CLI 0.8 runner rejects the Pipeline's `postgres` default. |
 
 ### Choose the plugin tools image
 
-The linked rh-sre files use two older images. For a new setup, use the following **single image** if your tenant approves it. In both files, replace the existing `tools-image` and `evidence-image` entries under `spec.params`. Keep the other entries.
+Both linked rh-sre files already use the same image for preparation and evidence. Confirm your tenant approves it for both roles. If you are updating older files, replace only these two entries under `spec.params` in each file.
 
 ```yaml
 - name: tools-image

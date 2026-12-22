@@ -37,7 +37,7 @@ Pushes to `main` that change the Pipeline or its publish configuration publish
 a bundle tagged with the commit SHA. Pin that bundle's digest in consumers.
 
 Automatic tier selection reads the `tiers` result of `check-pr-label`.
-The [rh-sre invocation](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9d7589a95411f2931d15bf75d20d027545c014ca/.tekton/rh-sre-push.yaml) pins 0.4.2. The
+The [rh-sre invocation](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9fe17c24c1dfd4063ea8dad32af22f0a02d540b8/.tekton/rh-sre-push.yaml) pins 0.4.2. The
 [current Task](task/check-pr-label/README.md) supports the same inputs as well
 as a separate generic label check. The Pipeline maps its `git-url` to
 `source-url` on the Task. For a mirror, use `mirror-source` to query only

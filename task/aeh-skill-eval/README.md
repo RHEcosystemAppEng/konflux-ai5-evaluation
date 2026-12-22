@@ -81,8 +81,8 @@ interface. Omit those credentials for this workflow.
 
 ### Model configuration
 
-The [GitHub push](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9d7589a95411f2931d15bf75d20d027545c014ca/.tekton/rh-sre-push.yaml) uses `llm-model` for GLM
-5.3 advisory reviews. Its [CVE control](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9d7589a95411f2931d15bf75d20d027545c014ca/submissions/rh-sre/cve-validation/eval-control.yaml)
+The [GitHub push](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9fe17c24c1dfd4063ea8dad32af22f0a02d540b8/.tekton/rh-sre-push.yaml) uses `llm-model` for GLM
+5.3 advisory reviews. Its [CVE control](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9fe17c24c1dfd4063ea8dad32af22f0a02d540b8/submissions/rh-sre/cve-validation/eval-control.yaml)
 defines GLM 5.3 and medium effort for the trial and judges. The treatment
 inherits those settings. Omit agent and judge overrides to preserve the
 [profile settings](https://github.com/RHEcosystemAppEng/agentic_eval_flow/blob/skill-evaluator/Docs/submission-formats.md#models-and-effort).

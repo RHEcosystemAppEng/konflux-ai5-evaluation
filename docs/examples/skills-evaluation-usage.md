@@ -1,7 +1,7 @@
 # Trace an rh-sre evaluation
 
-Use the [PR](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9d7589a95411f2931d15bf75d20d027545c014ca/.tekton/rh-sre-pull-request.yaml) and
-[push](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9d7589a95411f2931d15bf75d20d027545c014ca/.tekton/rh-sre-push.yaml) files together. They resolve published
+Use the [PR](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9fe17c24c1dfd4063ea8dad32af22f0a02d540b8/.tekton/rh-sre-pull-request.yaml) and
+[push](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9fe17c24c1dfd4063ea8dad32af22f0a02d540b8/.tekton/rh-sre-push.yaml) files together. They resolve published
 bundles by digest. Editing a Task on `main` leaves those pins unchanged.
 
 | Event | `tiers` | What the selected bundle does |
@@ -17,7 +17,7 @@ bundles by digest. Editing a Task on `main` leaves those pins unchanged.
    `changed-skills`. This includes every packaged skill, even for a one-file change.
 2. [aeh-skill-eval](../../task/aeh-skill-eval/README.md) runs one batch in
    `evaluation-image`. The Pipeline maps `trial-image` to the Task's `aeh-image`.
-   On push, `llm-model` selects the review model. The [submission profiles](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9d7589a95411f2931d15bf75d20d027545c014ca/submissions/rh-sre/cve-validation/eval-control.yaml)
+   On push, `llm-model` selects the review model. The [submission profiles](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/9fe17c24c1dfd4063ea8dad32af22f0a02d540b8/submissions/rh-sre/cve-validation/eval-control.yaml)
    define the agent and judge. Leave model overrides unset to preserve them.
 3. Set `persist` to the empty string explicitly in both PipelineRuns. Pipeline
    2.0.0 defaults to `postgres`. Task 4.0.0 forwards the value to CLI 0.8,
