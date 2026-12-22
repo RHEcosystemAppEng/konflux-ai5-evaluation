@@ -21,6 +21,8 @@ It does not execute plugin-authored scripts.
 The image and report registry credentials use the native build account's linked
 credentials. Results have a 3,500-byte combined budget and fail on overflow.
 
-Build the bundle with `hack/build-and-push-bundles.sh verify-plugin-evidence`.
-See the sibling `plugin-pipeline/policy/README.md` for policy installation and
-`Design/02-Class-and-Relationship-Diagrams.md` for the versioned result format.
+Follow the [bundle runbook](../../docs/build-and-update.md) to publish and verify this Task.
+The internal managed repository documents [policy installation](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/policy/README.md)
+and the [versioned result format](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/docs/ARCHITECTURE.md#attested-build-results).
+To compare the evidence digest with the attached file, follow the
+[report retrieval guide](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/b7ddd5d5e535e6ef3c616bcbed99982212a077f0/docs/evaluation-pipelines.md#retrieve-the-reports).

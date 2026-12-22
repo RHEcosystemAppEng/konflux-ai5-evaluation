@@ -47,7 +47,7 @@ The task YAML file must be named `${task_name}.yaml` and placed under `task/${ta
 They also introduce new elements and conventions, such as the `${task_name}-oci-ta`
 directories for [Trusted Artifacts](#trusted-artifacts) tasks.
 
-For details on how the `tests` directory is used, see [Task Integration Tests](#task-integration-tests).
+For details on how the `tests` directory is used, see [Task Integration Tests](#task-validation-and-integration-tests).
 
 ### Flexible directory structure
 
