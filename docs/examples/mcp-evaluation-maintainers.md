@@ -454,7 +454,7 @@ choose their own backends; the ANP keeps the cluster itself out of reach.
 
 Requirements:
 
-- OpenShift 4.16 or later with OVN-Kubernetes.
+- OpenShift 4.17 or later with OVN-Kubernetes.
 - Only cluster-admins and server ServiceAccounts may set the `abevalflow/type`
   namespace label, which both cluster policies select on. The namespace guard
   enforces this for server ServiceAccounts.
