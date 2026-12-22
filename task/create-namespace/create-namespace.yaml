@@ -123,8 +123,6 @@ spec:
           value: $(params.secrets-namespace)
         - name: SERVICE_PORT
           value: $(params.service-port)
-        - name: EVALUATOR_ROLES
-          value: "[conformance, behavioral]"
         - name: DNS_NAMESPACE
           value: $(params.dns-namespace)
         - name: DNS_PORT
@@ -231,18 +229,14 @@ spec:
           name: mcp-eval-mcp-ingress
         spec:
           podSelector:
-            matchExpressions:
-              - key: abevalflow/role
-                operator: In
-                values: [mcp]
+            matchLabels:
+              abevalflow/mcp-server: "true"
           policyTypes: [Ingress]
           ingress:
             - from:
                 - podSelector:
-                    matchExpressions:
-                      - key: abevalflow/role
-                        operator: In
-                        values: $EVALUATOR_ROLES
+                    matchLabels:
+                      abevalflow/mcp-client: "true"
               ports:
                 - protocol: TCP
                   port: $SERVICE_PORT
@@ -253,18 +247,14 @@ spec:
           name: mcp-eval-evaluator-to-mcp
         spec:
           podSelector:
-            matchExpressions:
-              - key: abevalflow/role
-                operator: In
-                values: $EVALUATOR_ROLES
+            matchLabels:
+              abevalflow/mcp-client: "true"
           policyTypes: [Egress]
           egress:
             - to:
                 - podSelector:
-                    matchExpressions:
-                      - key: abevalflow/role
-                        operator: In
-                        values: [mcp]
+                    matchLabels:
+                      abevalflow/mcp-server: "true"
               ports:
                 - protocol: TCP
                   port: $SERVICE_PORT
@@ -275,33 +265,27 @@ spec:
           name: mcp-eval-chart-internal
         spec:
           podSelector:
-            matchExpressions:
-              - key: abevalflow/role
-                operator: In
-                values: [mcp]
+            matchLabels:
+              abevalflow/mcp-server: "true"
           policyTypes: [Ingress, Egress]
           ingress:
             - from:
                 - podSelector:
-                    matchExpressions:
-                      - key: abevalflow/role
-                        operator: In
-                        values: [mcp]
+                    matchLabels:
+                      abevalflow/mcp-server: "true"
           egress:
             - to:
                 - podSelector:
-                    matchExpressions:
-                      - key: abevalflow/role
-                        operator: In
-                        values: [mcp]
+                    matchLabels:
+                      abevalflow/mcp-server: "true"
         EOF
 
         for GROUP in BACKEND LLM COMPASS OPENAPI; do
           case "$GROUP" in
-            BACKEND) SELECTOR='operator: In, values: [mcp]' ;;
-            LLM) SELECTOR='operator: In, values: [behavioral]' ;;
-            COMPASS) SELECTOR='operator: In, values: [publisher]' ;;
-            OPENAPI) SELECTOR='operator: In, values: [conformance]' ;;
+            BACKEND) LABEL=mcp-server ;;
+            LLM) LABEL=llm-access ;;
+            COMPASS) LABEL=compass-access ;;
+            OPENAPI) LABEL=openapi-access ;;
           esac
           RULES="egress: []"
           if [ -n "${EGRESS_RULES[$GROUP]}" ]; then
@@ -315,8 +299,8 @@ spec:
           name: mcp-eval-${GROUP,,}-egress
         spec:
           podSelector:
-            matchExpressions:
-              - {key: abevalflow/role, $SELECTOR}
+            matchLabels:
+              abevalflow/$LABEL: "true"
           policyTypes: [Egress]
           $RULES
         EOF

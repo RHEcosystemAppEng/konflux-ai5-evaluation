@@ -15,4 +15,4 @@
 - Configurable MCP endpoint path.
 - Gate enforcement modes: block, warn, or disabled.
 - Runs as a Job on the target cluster.
-- Label the applied Job pod template with abevalflow/role=conformance so namespace policies grant only conformance network access.
+- Label the applied Job pod template with `abevalflow/mcp-client=true` and `abevalflow/openapi-access=true` so namespace policies grant MCP and declared OpenAPI access.

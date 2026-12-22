@@ -16,8 +16,8 @@ spec:
     within the namespace. Helm hooks and CRD installation are disabled.
     Charts cannot enable host networking or install NetworkPolicies or cluster-wide
     roles and bindings. Chart Roles can grant approved reads to chart ServiceAccounts
-    within the evaluation namespace. The Task assigns the reserved abevalflow/role=mcp
-    label to chart Pods.
+    within the evaluation namespace. Charts cannot set reserved abevalflow/ labels;
+    the Task labels chart Pods abevalflow/mcp-server=true.
   params:
     - name: namespace-name
       type: string

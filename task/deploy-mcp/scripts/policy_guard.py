@@ -38,8 +38,9 @@ def validate(value):
         if value.get("kind") in forbidden:
             raise ValueError("chart must not manage NetworkPolicies, ClusterRoles or ClusterRoleBindings")
         metadata = value.get("metadata") or {}
-        if isinstance(metadata, dict) and "abevalflow/role" in (metadata.get("labels") or {}):
-            raise ValueError("chart must not set the reserved abevalflow/role label")
+        labels = (metadata.get("labels") or {}) if isinstance(metadata, dict) else {}
+        if any(str(key).startswith("abevalflow/") for key in labels):
+            raise ValueError("chart must not set reserved abevalflow/ labels")
         for child in value.values():
             validate(child)
     elif isinstance(value, list):
@@ -137,10 +138,13 @@ def with_field(node, name, value):
     fields.append((yaml.ScalarNode(STRING_TAG, name), value))
     return yaml.MappingNode(MAPPING_TAG, fields, flow_style=getattr(node, "flow_style", None))
 
-def with_mcp_label(node, path):
+# Labels that identify chart pods as the MCP server for the run's NetworkPolicies.
+MCP_LABELS = {"abevalflow/mcp-server": "true"}
+
+def with_label(node, path, text):
     name, *remainder = path
-    value = (with_mcp_label(get_field(node, name), remainder) if remainder
-             else yaml.ScalarNode(STRING_TAG, "mcp"))
+    value = (with_label(get_field(node, name), remainder, text) if remainder
+             else yaml.ScalarNode(STRING_TAG, text))
     return with_field(node, name, value)
 
 def label_mcp_pods(resource, node):
@@ -170,7 +174,9 @@ def label_mcp_pods(resource, node):
     host_network = (template.get("spec") or {}).get("hostNetwork")
     if host_network is not None and host_network is not False:
         raise ValueError("chart Pods must not use hostNetwork")
-    return with_mcp_label(node, path + ("metadata", "labels", "abevalflow/role"))
+    for key, text in MCP_LABELS.items():
+        node = with_label(node, path + ("metadata", "labels", key), text)
+    return node
 
 # Validate loaded objects and add labels to nodes to preserve YAML scalar values.
 manifest = sys.stdin.read()

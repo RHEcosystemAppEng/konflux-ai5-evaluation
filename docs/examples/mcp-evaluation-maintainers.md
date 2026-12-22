@@ -452,6 +452,21 @@ change or delete NetworkPolicies. A kubeconfig holder can still add
 NetworkPolicies that open external egress. That is acceptable, because owners
 choose their own backends; the ANP keeps the cluster itself out of reach.
 
+The NetworkPolicies grant access by pod label, each with the value `"true"`.
+A task's Job template sets the labels for what it needs, so a new MCP evaluator
+needs no change to `create-namespace`:
+
+| Label | Grants | Set by |
+|---|---|---|
+| `abevalflow/mcp-server` | Ingress from MCP clients on `service-port`, traffic between chart pods, egress to `backend-endpoints` | `deploy-mcp`, on chart pods |
+| `abevalflow/mcp-client` | Egress to the MCP server on `service-port` | `mcp-conformance-eval`, `mcp-behavioral-eval` |
+| `abevalflow/openapi-access` | Egress to `openapi-endpoints` | `mcp-conformance-eval` |
+| `abevalflow/llm-access` | Egress to the LLM endpoints | `mcp-behavioral-eval` |
+| `abevalflow/compass-access` | Egress to the Compass endpoints | `publish-to-compass` |
+
+These labels route traffic; they are not a security boundary, since the
+kubeconfig holder can label their own pods.
+
 Requirements:
 
 - OpenShift 4.17 or later with OVN-Kubernetes.

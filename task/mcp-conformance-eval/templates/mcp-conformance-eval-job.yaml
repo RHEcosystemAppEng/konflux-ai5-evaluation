@@ -9,7 +9,8 @@ spec:
   template:
     metadata:
       labels:
-        abevalflow/role: conformance
+        abevalflow/mcp-client: "true"
+        abevalflow/openapi-access: "true"
     spec:
       restartPolicy: Never
       containers:
