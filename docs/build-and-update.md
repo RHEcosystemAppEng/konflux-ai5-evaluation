@@ -54,7 +54,8 @@ after the build succeeds. It reads Quay and leaves the consumer untouched.
 )
 ```
 
-For 0.4.2 expect `has-label`, `should-evaluate` and `tiers` in the definition.
+The [catalog version](../task/check-pr-label/CHANGELOG.md) is 0.2.0. The original
+PR #40 bundle reports 0.4.2. For both versions expect `has-label`, `should-evaluate` and `tiers` in the definition.
 [Only one interface runs](../task/check-pr-label/README.md) for a given input set.
 Both verify TLS. Check the namespace's CA bundle before upgrading a generic
 caller that uses an internal Git API.

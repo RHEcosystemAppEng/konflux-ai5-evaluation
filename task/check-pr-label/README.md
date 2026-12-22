@@ -1,7 +1,8 @@
 # check-pr-label
 
-One Python step handles two Pipeline interfaces. The Task name, parameters,
-credential defaults and result names are unchanged in 0.4.2.
+Version 0.2.0 adds plugin tier selection alongside the generic label check.
+Both interfaces run in one Python step. The [changelog](CHANGELOG.md) explains
+why the original PR #40 bundle reports 0.4.2.
 
 | Existing inputs | Results |
 |---|---|
@@ -14,7 +15,7 @@ Each interface writes its own results. The [plugin Pipeline](../../pipelines/plu
 maps its `git-url` to Task `source-url`. Leave the Task's `git-url` and
 `target-label` empty for that path. [Test a Konflux PR bundle](../../docs/build-and-update.md#test-a-konflux-selector-bundle).
 
-**Upgrading to 0.4.2** — Both interfaces verify TLS. Generic checks previously
+**Upgrading to 0.2.0** — Both interfaces verify TLS. Generic checks previously
 skipped verification. If your Git API uses an internal CA, put the PEM chain
 in `ca-bundle.crt` in the namespace's `trusted-ca` ConfigMap, or set
 `ca-bundle-configmap` to another ConfigMap with that key. System CAs remain trusted.
@@ -83,7 +84,7 @@ the source task's platform detection.
 
 ## Usage
 
-Set `bundle` to the verified digest-qualified reference for 0.4.2. Keep the
+Set `bundle` to the verified digest-qualified reference for 0.2.0. Keep the
 resolver name and your existing inputs. [Build and verify the bundle](../../docs/build-and-update.md#3-publish-one-reviewed-task-and-verify-its-digest)
 
 ```yaml

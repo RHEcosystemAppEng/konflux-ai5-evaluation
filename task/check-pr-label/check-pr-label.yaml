@@ -3,7 +3,7 @@ kind: Task
 metadata:
   name: check-pr-label
   labels:
-    app.kubernetes.io/version: 0.4.2
+    app.kubernetes.io/version: "0.2.0"
     app.kubernetes.io/name: abevalflow
     app.kubernetes.io/component: konflux
 spec:
@@ -11,67 +11,163 @@ spec:
     Check a PR or MR for a label, or select plugin evaluation tiers for a merged revision.
     Set git-url and target-label for a generic check. Plugin builds use source-url.
   params:
-    - {name: git-url, type: string, default: '', description: HTTPS repository for a generic label check.}
-    - {name: git-revision, type: string, default: '', description: Commit to look up when no request number is available.}
-    - {name: pr-number, type: string, default: '', description: PR number or MR IID overriding CONTEXT_PR_NUMBER.}
-    - {name: target-label, type: string, default: '', description: Label for the generic check.}
-    - {name: pr-status-is, type: string, default: '', description: "Commit lookup filter (open, merged, closed or empty)."}
-    - {name: git-token-secret-name, type: string, default: check-pr-label-default, description: Git Secret or interface default.}
-    - {name: git-token-secret-key, type: string, default: password, description: Git token key.}
-    - {name: tiers, type: string, default: auto, description: "Use auto for merged label lookup, or select 1 or 1,2 explicitly."}
-    - {name: source-url, type: string, default: '', description: Plugin build repository URL.}
-    - {name: mirror-source, type: string, default: '', description: Query only this upstream repository when set.}
-    - {name: source-provider, type: string, default: gitlab, description: Legacy provider when both URLs are empty.}
-    - {name: target-branch, type: string, default: '', description: Exact branch for automatic tier selection.}
-    - {name: ca-bundle-configmap, type: string, default: trusted-ca, description: Optional additional API trust in ca-bundle.crt.}
-    - {name: current-sha, type: string, default: '', description: Full merged commit SHA for automatic tier selection.}
-    - {name: label-name, type: string, default: evaluate, description: Label requesting Tier 2.}
-    - {name: gitlab-server-url, type: string, default: 'https://gitlab.cee.redhat.com', description: Trusted GitLab API base for plugin builds.}
-    - {name: gitlab-project-path, type: string, default: ai5-marketplace%2Fagentic-plugins, description: Legacy GitLab project path.}
-    - {name: github-repository, type: string, default: '', description: Legacy GitHub.com owner/repo or fallback.}
-    - {name: github-token-secret-name, type: string, default: github-pr-read-token, description: Optional GitHub Secret for plugin builds.}
-    - {name: github-token-secret-key, type: string, default: token, description: GitHub token key for plugin builds.}
+    - name: git-url
+      type: string
+      default: ''
+      description: HTTPS repository for a generic label check.
+    - name: git-revision
+      type: string
+      default: ''
+      description: Commit to look up when no request number is available.
+    - name: pr-number
+      type: string
+      default: ''
+      description: PR number or MR IID overriding CONTEXT_PR_NUMBER.
+    - name: target-label
+      type: string
+      default: ''
+      description: Label for the generic check.
+    - name: pr-status-is
+      type: string
+      default: ''
+      description: "Commit lookup filter (open, merged, closed or empty)."
+    - name: git-token-secret-name
+      type: string
+      default: check-pr-label-default
+      description: Git Secret or interface default.
+    - name: git-token-secret-key
+      type: string
+      default: password
+      description: Git token key.
+    - name: tiers
+      type: string
+      default: auto
+      description: "Use auto for merged label lookup, or select 1 or 1,2 explicitly."
+    - name: source-url
+      type: string
+      default: ''
+      description: Plugin build repository URL.
+    - name: mirror-source
+      type: string
+      default: ''
+      description: Query only this upstream repository when set.
+    - name: source-provider
+      type: string
+      default: gitlab
+      description: Legacy provider when both URLs are empty.
+    - name: target-branch
+      type: string
+      default: ''
+      description: Exact branch for automatic tier selection.
+    - name: ca-bundle-configmap
+      type: string
+      default: trusted-ca
+      description: Optional additional API trust in ca-bundle.crt.
+    - name: current-sha
+      type: string
+      default: ''
+      description: Full merged commit SHA for automatic tier selection.
+    - name: label-name
+      type: string
+      default: evaluate
+      description: Label requesting Tier 2.
+    - name: gitlab-server-url
+      type: string
+      default: 'https://gitlab.cee.redhat.com'
+      description: Trusted GitLab API base for plugin builds.
+    - name: gitlab-project-path
+      type: string
+      default: ai5-marketplace%2Fagentic-plugins
+      description: Legacy GitLab project path.
+    - name: github-repository
+      type: string
+      default: ''
+      description: Legacy GitHub.com owner/repo or fallback.
+    - name: github-token-secret-name
+      type: string
+      default: github-pr-read-token
+      description: Optional GitHub Secret for plugin builds.
+    - name: github-token-secret-key
+      type: string
+      default: token
+      description: GitHub token key for plugin builds.
   results:
-    - {name: has-label, description: Whether the selected request has the target label.}
-    - {name: should-evaluate, description: Whether Tier 2 was selected.}
-    - {name: tiers, description: "Resolved tiers (1 or 1,2)."}
+    - name: has-label
+      description: Whether the selected request has the target label.
+    - name: should-evaluate
+      description: Whether Tier 2 was selected.
+    - name: tiers
+      description: "Resolved tiers (1 or 1,2)."
   steps:
     - name: check
       image: registry.access.redhat.com/ubi9/python-311:latest@sha256:a0bdb55576fc5b8d6704279307817828ef027e1065533ceba133fe9516003a6c
       env:
-        - {name: GIT_URL, value: "$(params.git-url)"}
-        - {name: REVISION, value: "$(params.git-revision)"}
-        - {name: PR_NUMBER, value: "$(params.pr-number)"}
-        - {name: TARGET_LABEL, value: "$(params.target-label)"}
-        - {name: PR_STATUS, value: "$(params.pr-status-is)"}
-        - {name: TIERS, value: "$(params.tiers)"}
-        - {name: SOURCE_URL, value: "$(params.source-url)"}
-        - {name: MIRROR_SOURCE, value: "$(params.mirror-source)"}
-        - {name: SOURCE_PROVIDER, value: "$(params.source-provider)"}
-        - {name: TARGET_BRANCH, value: "$(params.target-branch)"}
-        - {name: CURRENT_SHA, value: "$(params.current-sha)"}
-        - {name: LABEL_NAME, value: "$(params.label-name)"}
-        - {name: GITLAB_SERVER_URL, value: "$(params.gitlab-server-url)"}
-        - {name: GITLAB_PROJECT_PATH, value: "$(params.gitlab-project-path)"}
-        - {name: GITHUB_UPSTREAM_REPOSITORY, value: "$(params.github-repository)"}
-        - {name: RESULT_PATH, value: "$(results.has-label.path)"}
-        - {name: TIERS_PATH, value: "$(results.tiers.path)"}
-        - {name: EVALUATE_PATH, value: "$(results.should-evaluate.path)"}
-        - {name: GIT_TOKEN_SECRET_NAME, value: "$(params.git-token-secret-name)"}
+        - name: GIT_URL
+          value: "$(params.git-url)"
+        - name: REVISION
+          value: "$(params.git-revision)"
+        - name: PR_NUMBER
+          value: "$(params.pr-number)"
+        - name: TARGET_LABEL
+          value: "$(params.target-label)"
+        - name: PR_STATUS
+          value: "$(params.pr-status-is)"
+        - name: TIERS
+          value: "$(params.tiers)"
+        - name: SOURCE_URL
+          value: "$(params.source-url)"
+        - name: MIRROR_SOURCE
+          value: "$(params.mirror-source)"
+        - name: SOURCE_PROVIDER
+          value: "$(params.source-provider)"
+        - name: TARGET_BRANCH
+          value: "$(params.target-branch)"
+        - name: CURRENT_SHA
+          value: "$(params.current-sha)"
+        - name: LABEL_NAME
+          value: "$(params.label-name)"
+        - name: GITLAB_SERVER_URL
+          value: "$(params.gitlab-server-url)"
+        - name: GITLAB_PROJECT_PATH
+          value: "$(params.gitlab-project-path)"
+        - name: GITHUB_UPSTREAM_REPOSITORY
+          value: "$(params.github-repository)"
+        - name: RESULT_PATH
+          value: "$(results.has-label.path)"
+        - name: TIERS_PATH
+          value: "$(results.tiers.path)"
+        - name: EVALUATE_PATH
+          value: "$(results.should-evaluate.path)"
+        - name: GIT_TOKEN_SECRET_NAME
+          value: "$(params.git-token-secret-name)"
         - name: GIT_TOKEN
           valueFrom:
-            secretKeyRef: {name: "$(params.git-token-secret-name)", key: "$(params.git-token-secret-key)", optional: true}
+            secretKeyRef:
+              name: "$(params.git-token-secret-name)"
+              key: "$(params.git-token-secret-key)"
+              optional: true
         - name: DEFAULT_GIT_TOKEN
           valueFrom:
-            secretKeyRef: {name: git-secret, key: "$(params.git-token-secret-key)", optional: true}
+            secretKeyRef:
+              name: git-secret
+              key: "$(params.git-token-secret-key)"
+              optional: true
         - name: DEFAULT_GITLAB_TOKEN
           valueFrom:
-            secretKeyRef: {name: agentic-plugins-gitlab-sa, key: "$(params.git-token-secret-key)", optional: true}
+            secretKeyRef:
+              name: agentic-plugins-gitlab-sa
+              key: "$(params.git-token-secret-key)"
+              optional: true
         - name: GITHUB_PR_TOKEN
           valueFrom:
-            secretKeyRef: {name: "$(params.github-token-secret-name)", key: "$(params.github-token-secret-key)", optional: true}
+            secretKeyRef:
+              name: "$(params.github-token-secret-name)"
+              key: "$(params.github-token-secret-key)"
+              optional: true
       volumeMounts:
-        - {name: trusted-ca, mountPath: /var/trusted-ca, readOnly: true}
+        - name: trusted-ca
+          mountPath: /var/trusted-ca
+          readOnly: true
       script: |
         #!/usr/bin/env python3
         import json
