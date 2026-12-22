@@ -1,0 +1,179 @@
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: test-publish-to-db
+spec:
+  workspaces:
+    - name: tests-workspace
+  tasks:
+    - name: setup-test-data
+      taskSpec:
+        workspaces:
+          - name: reports
+        volumes:
+          - name: test-assets
+            configMap:
+              name: publish-to-db-test-assets
+        steps:
+          - name: test-and-create-fixtures
+            image: &mcp-image quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1@sha256:bb42682dc82aabf8da097e6f9d40b847d747b6e2c909dd2e3b1df9a504509701
+            securityContext:
+              runAsUser: 0
+            volumeMounts:
+              - name: test-assets
+                mountPath: /mnt/test-assets
+                readOnly: true
+            env:
+              - name: REPORTS_PATH
+                value: $(workspaces.reports.path)
+            script: |
+              #!/usr/bin/env bash
+              set -euo pipefail
+              PYTHONPATH="/mnt/test-assets:${PYTHONPATH:-}" \
+                python3 -m unittest discover -s /mnt/test-assets -p test_store_mcp_results.py -v
+              cat > "$REPORTS_PATH/kubeconfig" <<'YAML'
+              apiVersion: v1
+              kind: Config
+              clusters:
+                - name: kind
+                  cluster:
+                    server: https://kubernetes.default.svc
+                    certificate-authority: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+              contexts:
+                - name: kind
+                  context:
+                    cluster: kind
+                    user: pipeline
+              current-context: kind
+              users:
+                - name: pipeline
+                  user:
+                    tokenFile: /var/run/secrets/kubernetes.io/serviceaccount/token
+              YAML
+              mkdir -p "$REPORTS_PATH/reports" "$REPORTS_PATH/facts"
+              cat > "$REPORTS_PATH/reports/transport.report" <<'JSON'
+              {"phase":"transport-audit","passed":true,"checks":[{"check":"http-support","passed":true,"score":1}]}
+              JSON
+              cat > "$REPORTS_PATH/reports/conformance-eval-summary.json" <<'JSON'
+              {"phase":"conformance-eval","passed":false,"checks":[
+                {"check":"http-support","status":"pass","passed":true,"score":1},
+                {"check":"tool-annotations","status":"not_evaluated","passed":false,"score":0}
+              ]}
+              JSON
+              cat > "$REPORTS_PATH/facts/http-support.json" <<'JSON'
+              {"facts":[{
+                "entityRef":"mcpserver:ai5-marketplace/test-mcp",
+                "factRef":"abevalflow:default/mcp_http_support",
+                "data":{"passed":true}
+              }]}
+              JSON
+      workspaces:
+        - name: reports
+          workspace: tests-workspace
+
+    - name: publish
+      runAfter: [setup-test-data]
+      taskRef: &publisher
+        name: publish-to-db
+      params: &publish-params
+        - name: mcp-eval-image
+          value: *mcp-image
+        - name: component-name
+          value: test-mcp
+        - name: git-url
+          value: https://example.test/mcp
+        - name: commit-sha
+          value: deadbeef
+        - name: pipeline-run-id
+          value: $(context.pipelineRun.name)
+        - name: database-secret
+          value: publish-to-db-test
+        - name: namespace-name
+          value: $(context.pipelineRun.namespace)-writer
+        - name: secrets-namespace
+          value: $(context.pipelineRun.namespace)
+      workspaces: &publish-workspace
+        - name: reports
+          workspace: tests-workspace
+        - name: target-kubeconfig
+          workspace: tests-workspace
+
+    - name: publish-retry
+      runAfter: [publish]
+      taskRef: *publisher
+      params: *publish-params
+      workspaces: *publish-workspace
+
+    - name: verify-rows
+      runAfter: [publish-retry]
+      taskSpec:
+        steps:
+          - name: verify
+            image: docker.io/library/postgres:16.14-alpine
+            env:
+              - name: PGHOST
+                value: publish-to-db-test
+              - name: PGDATABASE
+                value: mcp_test
+              - name: PGUSER
+                value: postgres
+              - name: PIPELINE_RUN_UID
+                value: $(context.pipelineRun.uid)
+              - name: PGPASSWORD
+                valueFrom:
+                  secretKeyRef:
+                    name: publish-to-db-test
+                    key: postgres-password
+            script: |
+              #!/bin/sh
+              set -eu
+              stored_uid=$(psql -XAt -v ON_ERROR_STOP=1 -c 'SELECT id FROM public.mcp_evaluations')
+              test "$stored_uid" = "$PIPELINE_RUN_UID"
+              psql -X -v ON_ERROR_STOP=1 <<'SQL'
+              DO $$
+              BEGIN
+                IF (SELECT count(*) FROM public.mcp_evaluations) <> 1
+                   OR (SELECT count(*) FROM public.mcp_phase_rollups) <> 2
+                   OR (SELECT count(*) FROM public.mcp_check_results) <> 3
+                   OR (SELECT count(*) FROM public.latest_mcp_evaluations) <> 1
+                   OR (SELECT count(*) FROM public.mcp_evaluation_history WHERE is_latest) <> 1
+                THEN RAISE EXCEPTION 'Unexpected row counts after retry';
+                END IF;
+
+                IF (SELECT count(*) FROM public.mcp_check_results WHERE check_id = 'http-support') <> 2
+                THEN RAISE EXCEPTION 'Expected the same check ID to be stored in both phases';
+                END IF;
+
+                IF NOT EXISTS (
+                  SELECT 1 FROM public.mcp_phase_rollups
+                  WHERE phase = 'transport-audit' AND passed IS TRUE AND passed_count = 1
+                ) OR NOT EXISTS (
+                  SELECT 1 FROM public.mcp_phase_rollups
+                  WHERE phase = 'conformance-eval' AND passed IS TRUE
+                    AND passed_count = 1 AND failed_count = 0 AND not_evaluated_count = 1
+                ) THEN RAISE EXCEPTION 'Expected check rollups for both phases';
+                END IF;
+
+                IF NOT EXISTS (
+                  SELECT 1 FROM public.mcp_evaluations
+                  WHERE status = 'pass' AND component_name = 'test-mcp' AND commit_sha = 'deadbeef'
+                ) THEN RAISE EXCEPTION 'Expected a passing evaluation with its run metadata';
+                END IF;
+
+                IF NOT EXISTS (
+                  SELECT 1 FROM public.mcp_check_results
+                  WHERE phase = 'conformance-eval' AND check_id = 'http-support'
+                    AND fact_ref = 'abevalflow:default/mcp_http_support'
+                    AND entity_ref = 'mcpserver:ai5-marketplace/test-mcp'
+                ) THEN RAISE EXCEPTION 'Missing Compass fact reference';
+                END IF;
+
+                IF NOT EXISTS (
+                  SELECT 1 FROM public.mcp_check_results
+                  WHERE check_id = 'tool-annotations' AND status = 'not_evaluated'
+                    AND score IS NULL AND fact_ref IS NULL AND entity_ref IS NULL
+                ) THEN RAISE EXCEPTION 'Expected NULL fields for the unevaluated check';
+                END IF;
+              END
+              $$;
+              SQL

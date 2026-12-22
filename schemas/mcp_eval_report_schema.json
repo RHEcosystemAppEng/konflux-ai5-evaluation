@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "phase-summary",
   "title": "Phase Summary",
-  "description": "Schema for MCP evaluation phase summary files consumed by the fact generator.",
+  "description": "Schema for MCP evaluation phase summary files.",
   "type": "object",
   "required": ["phase", "passed", "checks"],
   "properties": {
