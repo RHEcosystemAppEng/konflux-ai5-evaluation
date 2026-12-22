@@ -54,11 +54,9 @@ after the build succeeds. It reads Quay and leaves the consumer untouched.
 )
 ```
 
-The [catalog version](../task/check-pr-label/CHANGELOG.md) is 0.2.0. The original
-PR #40 bundle reports 0.4.2. For both versions expect `has-label`, `should-evaluate` and `tiers` in the definition.
-[Only one interface runs](../task/check-pr-label/README.md) for a given input set.
-Both verify TLS. Check the namespace's CA bundle before upgrading a generic
-caller that uses an internal Git API.
+Verify that the Task declares `has-label`, `should-evaluate` and `tiers`.
+Each [mode](../task/check-pr-label/README.md) writes only its own results.
+For internal Git APIs, check that the namespace trusts the server's CA.
 
 1. Have the policy owner check the exact tag and digest in the applicable
    `trusted_tasks` entries. A previous tag or an identical version string

@@ -1,96 +1,68 @@
 # check-pr-label
 
-Version 0.2.0 adds plugin tier selection alongside the generic label check.
-Both interfaces run in one Python step. The [changelog](CHANGELOG.md) explains
-why the original PR #40 bundle reports 0.4.2.
+Check a pull or merge request for a label, or select evaluation tiers for a plugin build.
 
-| Existing inputs | Results |
-|---|---|
-| `git-url`, `target-label`, and PR number or Git revision | `has-label` |
-| `tiers`, `current-sha`, `target-branch`, and repository settings | `tiers`, `should-evaluate` |
+| Mode | Inputs | Results |
+|---|---|---|
+| [Generic](#generic-label-check) | `git-url`, `target-label` and a request number or Git revision | `has-label` |
+| [Plugin](#plugin-evaluation-tiers) | `tiers` set to `1` or `1,2`, or `auto` with `current-sha`, `target-branch` and repository settings | `tiers`, `should-evaluate` |
 
-The Task selects the generic interface when `git-url` or `target-label` is
-supplied. Plugin Pipelines pass `source-url` and optionally `mirror-source`.
-Each interface writes its own results. The [plugin Pipeline](../../pipelines/plugin-component-build/plugin-component-build.yaml)
-maps its `git-url` to Task `source-url`. Leave the Task's `git-url` and
-`target-label` empty for that path. [Test a Konflux PR bundle](../../docs/build-and-update.md#test-a-konflux-selector-bundle).
+Setting either `git-url` or `target-label` selects generic mode, which requires
+both. Leave both empty for plugin mode. The [plugin Pipeline](../../pipelines/plugin-component-build/plugin-component-build.yaml)
+maps its `git-url` to the Task's `source-url`.
 
-The first log line identifies the selected mode before validation. Errors
-include the same mode. If you expected a generic check but see
-`plugin mode (tiers='auto')`, check that the Pipeline passes both `git-url`
-and `target-label` to the Task with nonempty values.
+The Task logs the selected mode before validation and includes it in errors.
+If a generic check starts in plugin mode, verify that the Pipeline passes
+nonempty values for both `git-url` and `target-label`.
 
-**Upgrading to 0.2.0** — Both interfaces verify TLS. Generic checks previously
-skipped verification. If your Git API uses an internal CA, put the PEM chain
-in `ca-bundle.crt` in the namespace's `trusted-ca` ConfigMap, or set
-`ca-bundle-configmap` to another ConfigMap with that key. System CAs remain trusted.
+Both modes verify TLS. For an internal CA, put the PEM chain in `ca-bundle.crt`
+in the namespace's `trusted-ca` ConfigMap or set `ca-bundle-configmap` to
+another ConfigMap with that key.
 
 ## Generic label check
 
-Checks whether a specific pull request or merge request, or one associated with
-a commit, has a target label. Supports GitHub, GitHub Enterprise, and GitLab hosts.
-Returns a string result that can gate an optional evaluation task.
+Use this mode to gate a downstream Task on a GitHub, GitHub Enterprise or
+GitLab label. The [example](#usage) checks for `evaluate` on a merged request.
 
-For the skills evaluation gate using commit lookup, set `target-label: evaluate`
-and `pr-status-is: merged`.
-
-## Parameters
+### Parameters
 
 | name | description | default value | required |
 |---|---|---|---|
-| git-url | HTTPS repository URL; its host selects the GitHub or GitLab API | | true |
+| git-url | HTTPS repository URL on GitHub or GitLab | | true |
 | git-revision | Commit SHA used when no PR/MR number is available | `""` | For commit lookup |
 | pr-number | Repository-scoped GitHub PR number or GitLab MR IID | `""` | false |
 | target-label | Label to look for | | true |
-| pr-status-is | Commit lookup only: `open`, `merged`, `closed`, or empty for any status. | `""` | false |
-| git-token-secret-name | The default selects `git-secret` for generic lookup and `agentic-plugins-gitlab-sa` for GitLab tier selection. | `check-pr-label-default` | false |
+| pr-status-is | Filter commit lookups by `open`, `merged` or `closed`. Leave empty for any status. | `""` | false |
+| git-token-secret-name | Secret containing the Git API token | `check-pr-label-default` | false |
 | git-token-secret-key | Key containing the token in that Secret | `password` | false |
 
-## Results
+### Results
 
 | name | description |
 |---|---|
 | has-label | `true` if the selected request has the label, `false` if it lacks the label. |
 
-The task writes `has-label` after checking the selected request for the label. Missing
-credentials, API errors (including authentication failures and direct-lookup
-404s), malformed or unusable responses, and no associated requests fail the
-task without writing a result. Unsupported hosts and invalid status values
-for commit lookup also fail the task.
+The Task checks `pr-number` first, then `CONTEXT_PR_NUMBER`. A direct lookup
+ignores `pr-status-is`. If it fails, the Task stops without trying a commit lookup.
 
-Request selection uses explicit `pr-number` first, then the optional
-`CONTEXT_PR_NUMBER` environment variable injected by the calling PipelineRun.
-When both are empty, commit lookup is used and all response pages are read.
-The optional status filter is applied before selecting a request. If no associated
-request matches the requested status, the task fails. If exactly one
-candidate remains, it is selected. If multiple candidates remain, the task warns
-and checks only the most recently created request, using
-`created_at` rather than API response order or update time. Invalid or missing
-creation dates fail selection when multiple candidates remain.
+When neither number is set, the Task reads all pages of requests associated
+with `git-revision` and applies `pr-status-is` before selection. If several
+requests qualify, it logs a warning and checks only the newest by `created_at`.
 
-Only the selected candidate's label is checked; an older candidate with the label
-cannot enable the gate when the newest candidate lacks it.
-A direct lookup failure fails the task without falling back to SHA lookup.
-Direct pushes with no associated PR/MR are unsupported and fail the task.
+If no request qualifies, credentials are missing or the API response is
+unusable, the Task fails without writing `has-label`.
 
-## Workspaces
+### Secrets
 
-None.
+Generic mode requires a token in the Task's namespace. The default
+`check-pr-label-default` selects `git-secret`, key `password`. The repository
+hostname must contain `github` or `gitlab`. The Task sends the token in GitHub's `Authorization` header
+or GitLab's `PRIVATE-TOKEN` header.
 
-## Secrets
+### Usage
 
-| Secret (param) | Keys | Source | Purpose |
-|---|---|---|---|
-| `git-token-secret-name` | `git-token-secret-key` | Namespace running the Task | Required token to read pull or merge requests from the Git API. |
-
-The task sends the token through the GitHub `Authorization` header or GitLab
-`PRIVATE-TOKEN` header. Hostnames must contain `github` or `gitlab`, matching
-the source task's platform detection.
-
-## Usage
-
-Set `bundle` to the verified digest-qualified reference for 0.2.0. Keep the
-resolver name and your existing inputs. [Build and verify the bundle](../../docs/build-and-update.md#3-publish-one-reviewed-task-and-verify-its-digest)
+Set `bundle` to the [verified bundle reference](../../docs/build-and-update.md#3-publish-one-reviewed-task-and-verify-its-digest)
+including its digest.
 
 ```yaml
 - name: check-pr-label
@@ -117,22 +89,17 @@ resolver name and your existing inputs. [Build and verify the bundle](../../docs
 Use `$(tasks.check-pr-label.results.has-label)` in a downstream task's `when`
 expression to run it only when the result is `true`.
 
-The published 0.4.0 bundle is
-`quay.io/ecosystem-appeng/konflux-skill-evaluation/check-pr-label:0.4.0@sha256:8859848c691746bf4f5760de3297809511984457a2503e529501275b600a18c5`.
-It applies the status filter after selecting a request, including on direct lookups.
-
 ## Plugin evaluation tiers
 
 | `tiers` | Behavior |
 |---|---|
 | `1` | Tier 1 with no API lookup |
 | `1,2` | Both tiers with no API lookup |
-| `auto` | Both tiers when a matching merge has `evaluate`. Otherwise Tier 1. |
+| `auto` | Both tiers when a matching merge has the configured label. Otherwise Tier 1. |
 
-Pass `current-sha` from the trusted clone result and `target-branch` from the
-configured Component branch. In `auto` mode, pass the build repository URL as
-`source-url`. The shared Pipeline supplies it from `git-url`. If
-`mirror-source` is set, the Task queries that repository exclusively.
+For `auto`, pass the clone result as `current-sha`, the configured Component
+branch as `target-branch` and the build repository URL as `source-url`.
+If `mirror-source` is set, the Task queries that repository exclusively.
 `label-name` defaults to `evaluate`.
 
 | Build repository | `mirror-source` | Label lookup |
@@ -149,7 +116,10 @@ commit SHAs and use the same target branch on both sides.
 For GitLab lookups, set `gitlab-server-url` to the selected GitLab server. The
 server defaults to `https://gitlab.cee.redhat.com`. This setting also scopes
 where the Task sends the read-API token from `git-token-secret-name` and
-`git-token-secret-key`. Public GitHub.com repositories work anonymously.
+`git-token-secret-key`. The default GitLab Secret is `agentic-plugins-gitlab-sa`,
+key `password`.
+
+Public GitHub.com repositories work anonymously.
 For authenticated GitHub lookups, pass a pull request read token via
 `github-token-secret-name` and `github-token-secret-key`, which default to
 `github-pr-read-token` and `token`.
@@ -167,22 +137,12 @@ target the configured repository. A lookup with no matching change selects
 Tier 1. API and TLS errors, invalid responses, and ambiguous matches fail the
 Task.
 
-Results are `tiers` (`1` or `1,2`) and `should-evaluate` (`true` when Tier 2 was
-selected). The pipeline passes the resolved tiers into the evaluator and records
-them in signed results. The label requests execution; managed qualification
-policy still decides which evidence and outcomes are required for release.
+The Task writes `tiers` (`1` or `1,2`) and `should-evaluate` (`true` when Tier 2
+is selected). Apply the label before merging. To run both tiers later for the
+same revision, set `tiers` to `1,2`.
 
-Apply the label before merging the final relevant MR or PR. The evaluation covers the
-entire affected plugin at that merged revision, including earlier merged changes.
-An unrelated plugin's path does not start this Component. For later evaluation
-without a new relevant merge, use an explicit `tiers=1,2` build for the selected
-Component and immutable revision. Rechecking ITS evidence alone does not run
-missing trials.
-
-For a durable rollout, set `label-task-bundle` to the new digest-qualified
-`check-pr-label` bundle in both PipelineRuns. Keep your existing Pipeline
-bundle, selector input names, and `evaluate` label.
-[Bundle rollout](../../docs/build-and-update.md#4-roll-out-and-verify-a-build)
+When [rolling out a new bundle](../../docs/build-and-update.md#4-roll-out-and-verify-a-build),
+update `label-task-bundle` in both the PR and push PipelineRuns.
 
 ## Test locally
 
