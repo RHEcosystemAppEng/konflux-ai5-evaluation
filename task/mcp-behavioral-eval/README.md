@@ -20,9 +20,9 @@ configurable task suites.
 | mcp-path | URL path suffix for MCP Streamable HTTP endpoint | `/mcp` | false |
 | job-template | Relative path to the Kubernetes Job template (from task directory) | `templates/mcp-behavioral-eval-job.yaml` | false |
 | suites-dir | Relative path to the mcpchecker task suites directory (from task directory) | `suites/default` | false |
-| secrets-namespace | Namespace on the target cluster where LLM secrets are stored | `default` | false |
+| secrets-namespace | Namespace on the target cluster where LLM secrets are stored | `mcp-eval-secrets` | false |
 | pipeline-run-id | Pipeline run ID for provenance tracking and unique job naming | `""` | false |
-| submission-name | Component name being evaluated | | true |
+| component-name | MCP server name being evaluated | | true |
 
 ## Results
 
@@ -40,7 +40,7 @@ configurable task suites.
 ## Secrets
 
 Secrets are read from the **target test cluster** (in the namespace
-specified by `secrets-namespace`, default `default`) and copied into the
+specified by the `secrets-namespace` param, default `mcp-eval-secrets`) and copied into the
 ephemeral evaluation namespace.
 
 | Secret (param) | Keys | Source | Purpose |
@@ -60,7 +60,7 @@ ephemeral evaluation namespace.
     - name: name
       value: mcp-behavioral-eval
     - name: bundle
-      value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-behavioral-eval:0.1.0@sha256:5eef0adf2d0e85e0b27d2781822b8a56a6cf5005b560a888f8310becb45ec7e4"
+      value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-behavioral-eval:0.1.0@sha256:db4f648fc7a2e26605b9faa1521c7c7917efbe211c6bc33d08807ff94a908113"
     - name: kind
       value: task
   params:
@@ -68,7 +68,7 @@ ephemeral evaluation namespace.
     value: $(tasks.create-namespace.results.namespace-name)
   - name: pipeline-run-id
     value: $(context.pipelineRun.name)
-  - name: submission-name
+  - name: component-name
     value: $(tasks.parse-snapshot.results.component-name)
   workspaces:
   - name: reports

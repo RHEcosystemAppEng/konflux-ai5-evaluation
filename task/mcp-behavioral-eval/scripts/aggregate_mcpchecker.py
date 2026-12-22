@@ -8,8 +8,8 @@ output and creates a structured MCPCheckerResult report.
 Usage:
     python scripts/aggregate_mcpchecker.py \\
         --output-json /path/to/mcpchecker-out.json \\
-        --submission-name my-submission \\
-        --report-dir /path/to/reports/my-submission
+        --component-name my-server \\
+        --report-dir /path/to/reports/my-server
 """
 
 from __future__ import annotations
@@ -147,7 +147,7 @@ def extract_task_results(raw_output: dict) -> list[MCPCheckerTaskResult]:
 
 def aggregate_mcpchecker_results(
     output_path: Path,
-    submission_name: str,
+    component_name: str,
     pipeline_run_id: str | None = None,
     commit_sha: str | None = None,
 ) -> MCPCheckerResult:
@@ -160,7 +160,7 @@ def aggregate_mcpchecker_results(
         # v1alpha2 format: summary.evals.names contains task names
         eval_names = raw_output.get("summary", {}).get("evals", {}).get("names", [])
         if eval_names:
-            eval_name = f"{submission_name}-eval"
+            eval_name = f"{component_name}-eval"
         else:
             eval_name = "unknown"
 
@@ -188,7 +188,7 @@ def aggregate_mcpchecker_results(
     )
 
     return MCPCheckerResult(
-        submission_name=submission_name,
+        submission_name=component_name,
         eval_name=eval_name,
         overall_score=overall_score,
         passed_tasks=passed_tasks,
@@ -212,9 +212,9 @@ def main(argv: list[str] | None = None) -> int:
         help="Path to MCPChecker output JSON file",
     )
     parser.add_argument(
-        "--submission-name",
+        "--component-name",
         required=True,
-        help="Name of the submission being evaluated",
+        help="MCP server name being evaluated",
     )
     parser.add_argument(
         "--report-dir",
@@ -237,7 +237,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         result = aggregate_mcpchecker_results(
             output_path=args.output_json,
-            submission_name=args.submission_name,
+            component_name=args.component_name,
             pipeline_run_id=args.pipeline_run_id,
             commit_sha=args.commit_sha,
         )

@@ -15,7 +15,7 @@ mode.
 | facts-dir | Workspace-relative directory containing fact payload JSON files | `facts` | false |
 | namespace-name | Ephemeral namespace on the target cluster | | true |
 | compass-secret | Secret containing `api-key`, `compass-url`, and `entity-ref` | `mcp-eval-compass` | false |
-| secrets-namespace | Target-cluster namespace containing the Compass Secret | `default` | false |
+| secrets-namespace | Target-cluster namespace containing the Compass Secret | `mcp-eval-secrets` | false |
 | configmap-name | Temporary ConfigMap used to mount fact files | `compass-facts` | false |
 | dry-run | Set to `false` to publish; otherwise only report intended POSTs | `true` | false |
 | job-timeout | Publisher Job timeout in seconds | `120` | false |
@@ -31,7 +31,7 @@ mode.
 
 | name | description |
 |---|---|
-| source | Shared workspace containing generated fact files. |
+| reports | Shared workspace containing generated fact files. |
 | target-kubeconfig | Kubeconfig Secret workspace for the target cluster. |
 
 ## Secrets
@@ -51,14 +51,14 @@ mode.
     - name: name
       value: publish-to-compass
     - name: bundle
-      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/publish-to-compass:0.1.0@sha256:94922435eca09cc855d1c455d2206cf253ff195a86a77ceb7eaa82b8d0e2f3b4
+      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/publish-to-compass:0.1.0@sha256:af3e972c91a8caa9b950d780f12940aa5f716cf44b9e5406f26727164e8ad511
     - name: kind
       value: task
   params:
   - name: namespace-name
     value: $(tasks.create-namespace.results.namespace-name)
   workspaces:
-  - name: source
+  - name: reports
     workspace: shared-workspace
   - name: target-kubeconfig
     workspace: target-kubeconfig

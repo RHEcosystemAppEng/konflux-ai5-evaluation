@@ -114,9 +114,10 @@ spec:
       taskRef:
         name: create-namespace
       params:
-        - name: pipeline-run-id
-          # The 40-character cutoff lands on a UUID hyphen.
-          value: "networking-test-$(context.pipelineRun.uid)"
+        - name: component-name
+          value: "test-server"
+        - name: pipeline-run-uid
+          value: "$(context.pipelineRun.uid)"
         - name: pipeline-sa-name
           value: "appstudio-pipeline"
         - name: pipeline-sa-namespace
@@ -176,15 +177,24 @@ spec:
                 echo "FAIL: Namespace missing correct label, got: ${LABEL}"
                 exit 1
               fi
+              OWNER=$(kubectl get namespace "${NAMESPACE_NAME}" -o jsonpath='{.metadata.labels.abevalflow/server}')
+              if [ "$OWNER" != "test-server" ]; then
+                echo "FAIL: Namespace missing owner label, got: ${OWNER}"
+                exit 1
+              fi
+              case "${NAMESPACE_NAME}" in
+                mcp-eval-*) ;;
+                *) echo "FAIL: Unexpected namespace name: ${NAMESPACE_NAME}"; exit 1 ;;
+              esac
               echo "Namespace created successfully with correct labels"
 
               echo "Verifying RoleBinding in namespace: ${NAMESPACE_NAME}"
-              if ! kubectl get rolebinding mcp-eval-ephemeral-access -n "${NAMESPACE_NAME}"; then
-                echo "FAIL: RoleBinding mcp-eval-ephemeral-access was not created"
+              if ! kubectl get rolebinding mcp-eval-ephemeral-access-rb -n "${NAMESPACE_NAME}"; then
+                echo "FAIL: RoleBinding mcp-eval-ephemeral-access-rb was not created"
                 exit 1
               fi
-              ROLE_REF=$(kubectl get rolebinding mcp-eval-ephemeral-access -n "${NAMESPACE_NAME}" -o jsonpath='{.roleRef.name}')
-              if [ "$ROLE_REF" != "mcp-eval-ephemeral-access" ]; then
+              ROLE_REF=$(kubectl get rolebinding mcp-eval-ephemeral-access-rb -n "${NAMESPACE_NAME}" -o jsonpath='{.roleRef.name}')
+              if [ "$ROLE_REF" != "mcp-eval-ephemeral-access-cr" ]; then
                 echo "FAIL: RoleBinding references wrong ClusterRole, got: ${ROLE_REF}"
                 exit 1
               fi
@@ -280,7 +290,7 @@ spec:
                   "behavioral": [(mcp, 8080, True), (backend, 8081, True),
                                  (backend, 8085, True), (backend, 8084, False),
                                  (backend, 8080, False), (backend, 8082, False), (mcp, 8081, False)],
-                  "conformance": [(mcp, 8080, True), (backend, 8082, True), (backend, 8083, True),
+                  "conformance": [(mcp, 8080, True), (backend, 8083, True), (backend, 8082, False),
                                   (backend, 8081, False), (backend, 8084, False), (backend, 8085, False)],
                   "publisher": [(backend, 8082, True), (mcp, 8080, False), (backend, 8081, False)],
                   "outsider": [(mcp, 8080, False), (backend, 8080, False)],
