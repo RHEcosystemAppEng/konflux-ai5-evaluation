@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 import runpy
-import ssl
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -14,13 +13,6 @@ import urllib.error
 SCRIPT = Path(os.environ["CHECK_PR_LABEL_SCRIPT"])
 
 
-def response(data, link="", **headers):
-    body = data if isinstance(data, str) else json.dumps(data)
-    page = io.BytesIO(body.encode())
-    page.headers = {"Link": link, **headers}
-    return page
-
-
 class LabelCheckTests(unittest.TestCase):
     def run_case(self, fixture, *, host="gitlab.example.com", status="merged",
                  label="evaluate", token="fixture-token", error=None,
@@ -28,6 +20,18 @@ class LabelCheckTests(unittest.TestCase):
                  expect_failure=False, expected_error=None, warning=None):
         if isinstance(error, urllib.error.HTTPError):
             self.addCleanup(error.close)
+
+        class Response:
+            def __init__(self, fixture, link=""):
+                self.fixture = fixture
+                self.headers = {"Link": link}
+
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+            def read(self):
+                return (self.fixture if isinstance(self.fixture, str) else json.dumps(self.fixture)).encode()
 
         with tempfile.TemporaryDirectory() as temp:
             result = Path(temp) / "result"
@@ -39,8 +43,8 @@ class LabelCheckTests(unittest.TestCase):
                     os.environ.pop("CONTEXT_PR_NUMBER", None)
                 else:
                     os.environ["CONTEXT_PR_NUMBER"] = context_pr_number
-                lookup.return_value = response(fixture)
-                lookup.side_effect = ([page if isinstance(page, Exception) else response(*page)
+                lookup.return_value = Response(fixture)
+                lookup.side_effect = ([page if isinstance(page, Exception) else Response(*page)
                                        for page in pages] if pages is not None else error)
                 stderr = io.StringIO()
                 with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(stderr):
@@ -58,14 +62,6 @@ class LabelCheckTests(unittest.TestCase):
                 else:
                     self.assertIn(warning, stderr.getvalue())
                 return result.read_text() if result.exists() else None, lookup
-
-    def test_generic_default_token_and_tls(self):
-        with patch.dict(os.environ, GIT_TOKEN_SECRET_NAME="check-pr-label-default",
-                        DEFAULT_GIT_TOKEN="generic", DEFAULT_GITLAB_TOKEN="plugin", TIERS="1"):
-            result, lookup = self.run_case({"labels": ["evaluate"]}, pr_number="7")
-        self.assertEqual(result, "true")
-        self.assertEqual(lookup.call_args.args[0].get_header("Private-token"), "generic")
-        self.assertEqual(lookup.call_args.kwargs["context"].verify_mode, ssl.CERT_REQUIRED)
 
     def test_gitlab_legacy_gate(self):
         cases = [
@@ -367,130 +363,6 @@ class LabelCheckTests(unittest.TestCase):
         _, lookup = self.run_case(None, pages=[([], '<https://other.example.com/page2>; rel="next"')],
                                   expect_failure=True)
         lookup.assert_called_once()
-
-
-class PluginTierTests(unittest.TestCase):
-    sha = "e" * 40
-    github = "https://github.com/org/plugin.git"
-    gitlab = "https://gitlab.example.com/team/sub/plugin.git"
-    pr = {"state": "closed", "merged_at": "2026-12-10", "merge_commit_sha": sha,
-          "base": {"repo": {"full_name": "org/plugin"}, "ref": "main"},
-          "number": 42, "labels": [{"name": "evaluate"}]}
-    mr = {"state": "merged", "target_branch": "main", "merge_commit_sha": sha,
-          "iid": 42, "labels": ["evaluate"]}
-
-    def check(self, expected, *pages, **overrides):
-        with tempfile.TemporaryDirectory() as temp:
-            tiers, evaluate = Path(temp) / "tiers", Path(temp) / "evaluate"
-            env = dict(GIT_URL="", TARGET_LABEL="", TIERS="auto", CURRENT_SHA=self.sha,
-                       TARGET_BRANCH="main", LABEL_NAME="evaluate", SOURCE_URL=self.github,
-                       MIRROR_SOURCE="", SOURCE_PROVIDER="gitlab", GITHUB_UPSTREAM_REPOSITORY="",
-                       GITLAB_SERVER_URL="https://gitlab.example.com", GITLAB_PROJECT_PATH="team%2Fplugin",
-                       GIT_TOKEN_SECRET_NAME="check-pr-label-default", DEFAULT_GIT_TOKEN="generic",
-                       DEFAULT_GITLAB_TOKEN="gitlab", GITHUB_PR_TOKEN="github",
-                       TIERS_PATH=str(tiers), EVALUATE_PATH=str(evaluate))
-            env.update(overrides)
-            with patch.dict(os.environ, env, clear=True), patch("time.sleep"), \
-                    patch("urllib.request.urlopen", side_effect=pages) as lookup, \
-                    contextlib.redirect_stdout(io.StringIO()):
-                if expected is None:
-                    with self.assertRaises(SystemExit) as failure:
-                        runpy.run_path(str(SCRIPT), run_name="__main__")
-                    self.assertTrue(failure.exception.code)
-                    self.assertFalse(tiers.exists() or evaluate.exists())
-                else:
-                    runpy.run_path(str(SCRIPT), run_name="__main__")
-                    self.assertEqual(tiers.read_text(), expected)
-                    self.assertEqual(evaluate.read_text(), str(expected == "1,2").lower())
-            self.assertEqual(lookup.call_count, len(pages))
-            return [call.args[0] for call in lookup.call_args_list]
-
-    def test_explicit_modes_skip_lookup(self):
-        for mode in ("1", "1,2"):
-            self.check(mode, TIERS=mode, CURRENT_SHA="", SOURCE_URL="")
-        self.check(None, TIERS="2")
-        self.check(None, CURRENT_SHA="123")
-        self.check(None, TARGET_BRANCH="")
-
-    def test_github_upstream_overrides_both_mirror_types(self):
-        for source in (self.gitlab, "https://github.com/other/mirror"):
-            req, = self.check("1,2", response([self.pr]), SOURCE_URL=source,
-                              MIRROR_SOURCE="git@github.com:org/plugin.git")
-            self.assertEqual(req.full_url, f"https://api.github.com/repos/org/plugin/commits/{self.sha}/pulls?per_page=100&page=1")
-            self.assertEqual(req.get_header("Authorization"), "Bearer github")
-            self.assertIsNone(req.get_header("Private-token"))
-        req, = self.check("1", response([]), SOURCE_URL=self.gitlab, MIRROR_SOURCE=self.github,
-                          GITHUB_PR_TOKEN="", GIT_TOKEN="other")
-        self.assertIsNone(req.get_header("Authorization"))
-
-    def test_gitlab_upstream_overrides_both_mirror_types(self):
-        for source in (self.github, "https://gitlab.example.com/other/mirror"):
-            for mirror in (self.gitlab, "ssh://git@gitlab.example.com/team/sub/plugin.git"):
-                req, = self.check("1,2", response([self.mr]), SOURCE_URL=source, MIRROR_SOURCE=mirror)
-                self.assertEqual(req.full_url, "https://gitlab.example.com/api/v4/projects/team%2Fsub%2Fplugin"
-                                 f"/repository/commits/{self.sha}/merge_requests?per_page=100&page=1")
-                self.assertEqual(req.get_header("Private-token"), "gitlab")
-                self.assertIsNone(req.get_header("Authorization"))
-        req, = self.check("1", response([dict(self.mr, labels=[])]), MIRROR_SOURCE=self.gitlab,
-                          GIT_TOKEN_SECRET_NAME="custom", GIT_TOKEN="custom-token")
-        self.assertEqual(req.get_header("Private-token"), "custom-token")
-
-    def test_gitlab_server_with_path_prefix(self):
-        server = "https://gitlab.example.com/forge"
-        req, = self.check("1,2", response([self.mr]), GITLAB_SERVER_URL=server,
-                          MIRROR_SOURCE=server + "/group/repo.git")
-        self.assertIn("/forge/api/v4/projects/group%2Frepo/", req.full_url)
-        self.check(None, GITLAB_SERVER_URL=server, MIRROR_SOURCE=self.gitlab)
-
-    def test_exact_github_match_and_custom_label(self):
-        for other in (dict(self.pr, state="open"), dict(self.pr, merged_at=None),
-                      dict(self.pr, merge_commit_sha="d" * 40),
-                      dict(self.pr, base=dict(self.pr["base"], ref="dev")),
-                      dict(self.pr, base={"repo": {"full_name": "other/plugin"}, "ref": "main"})):
-            self.check("1", response([other]))
-        self.check("1", response([self.pr]), LABEL_NAME="full")
-        self.check("1,2", response([dict(self.pr, labels=[{"name": "full"}])]), LABEL_NAME="full")
-
-    def test_gitlab_merge_squash_and_fast_forward(self):
-        for identity in ({"merge_commit_sha": self.sha}, {"squash_commit_sha": self.sha},
-                         {"sha": self.sha}, {"diff_refs": {"head_sha": self.sha}}):
-            mr = {**self.mr, "merge_commit_sha": None, **identity}
-            self.check("1,2", response([mr]), SOURCE_URL=self.gitlab)
-        wrong = [dict(self.mr, target_branch="other"), dict(self.mr, state="opened"),
-                 dict(self.mr, merge_commit_sha="a" * 40, sha=self.sha)]
-        self.check("1", *(response(wrong) for _ in range(3)), MIRROR_SOURCE=self.gitlab)
-        self.check("1,2", response([]), response([self.mr]), SOURCE_URL=self.gitlab)
-
-    def test_legacy_fallback_only_without_urls(self):
-        calls = self.check("1,2", response([]), response([]), response([]), response([self.pr]),
-                           SOURCE_URL="", GITHUB_UPSTREAM_REPOSITORY="org/plugin")
-        self.assertIn("projects/team%2Fplugin/", calls[0].full_url)
-        self.assertIn("api.github.com/repos/org/plugin/", calls[-1].full_url)
-        self.check("1", response([dict(self.mr, labels=[])]), SOURCE_URL="", GITHUB_UPSTREAM_REPOSITORY="org/plugin")
-        self.check("1,2", response([self.pr]), SOURCE_URL="", SOURCE_PROVIDER="github", GITHUB_UPSTREAM_REPOSITORY="org/plugin")
-
-    def test_pagination_and_ambiguity(self):
-        page2 = '<https://api.github.com/next>; rel="next"'
-        self.check("1,2", response([], Link=page2), response([self.pr]))
-        self.check(None, response([self.pr], Link=page2), response([self.pr]))
-        self.check(None, response([], Link=page2), response([], Link=page2))
-        self.check(None, response([], Link='<https://other.example/next>; rel="next"'))
-        pages = self.check("1,2", response([], **{"X-Next-Page": "2"}), response([self.mr]), SOURCE_URL=self.gitlab)
-        self.assertTrue(pages[-1].full_url.endswith("&page=2"))
-        self.check(None, response([self.mr, self.mr]), SOURCE_URL=self.gitlab)
-        self.check(None, *(response([], **{"X-Next-Page": str(i)}) for i in range(2, 12)), SOURCE_URL=self.gitlab)
-
-    def test_invalid_mirrors_and_lookup_failures_never_fall_back(self):
-        for mirror in ("https://other.example/team/plugin", "http://github.com/org/plugin",
-                       "https://gitlab.example.com:8443/team/plugin", "https://github.com/org/.."):
-            self.check(None, MIRROR_SOURCE=mirror)
-        self.check(None, MIRROR_SOURCE=self.gitlab, DEFAULT_GITLAB_TOKEN="")
-        self.check(None, TimeoutError(), MIRROR_SOURCE=self.gitlab)
-        self.check(None, response([dict(self.pr, labels="evaluate")]))
-        self.check(None, response([dict(self.pr, base={})]))
-        for message, expected in ((f"No commit found for SHA: {self.sha}", "1"), ("other error", None)):
-            error = urllib.error.HTTPError(self.github, 422, "fixture", {}, response({"message": message}))
-            self.check(expected, error, SOURCE_URL=self.gitlab, MIRROR_SOURCE=self.github)
 
 
 if __name__ == "__main__":

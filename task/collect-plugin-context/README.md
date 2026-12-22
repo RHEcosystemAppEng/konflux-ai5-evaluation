@@ -19,7 +19,6 @@ approved Compass endpoint, coverage, source/image binding and the market's
 observation-age limit. A successful collection does not itself qualify a plugin.
 
 Results have a 3,500-byte combined budget and fail explicitly on overflow.
-Follow the [bundle runbook](../../docs/build-and-update.md) to publish and verify this Task.
-The component tools image comes from the [internal managed repository](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/docs/ARCHITECTURE.md#attested-build-results).
-Collection reads Compass. Writing facts requires a separately configured
-[publication PipelineRun](../../pipelines/compass-publication/compass-publication.yaml).
+Build the bundle with `hack/build-and-push-bundles.sh collect-plugin-context`.
+The runtime is the sibling `plugin-pipeline` component tools image; see its
+policy/architecture documentation for enforcement and the versioned format.
