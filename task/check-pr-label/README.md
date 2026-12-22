@@ -140,8 +140,7 @@ The Task accepts HTTPS repository URLs and Git SSH clone URLs. Mirrors between
 repositories on the same provider also work. Configure the sync to preserve
 commit SHAs and use the same target branch on both sides.
 
-For GitLab lookups, set `gitlab-server-url` to the selected GitLab server. The
-server defaults to `https://gitlab.cee.redhat.com`. This setting also scopes
+For GitLab lookups, set `gitlab-server-url` to the selected GitLab server. This setting scopes
 where the Task sends the read-API token from `git-token-secret-name` and
 `git-token-secret-key`. Public GitHub.com repositories work anonymously.
 For authenticated GitHub lookups, pass a pull request read token via

@@ -17,7 +17,7 @@ Task layout, versioning, linting, and integration tests follow `task-repo-shared
 | Author a Tier 2 submission | [Plugin owner guide](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/konflux-p02/docs/README.md) |
 | Connect a plugin build to the catalog | [PipelineRun setup](docs/onboarding.md#1-connect-pipelines-as-code) and [rh-sre walkthrough](docs/examples/skills-evaluation-usage.md) |
 | Build or update an evaluator image or Task bundle | [Build and roll out a bundle](docs/build-and-update.md) |
-| Diagnose an EC denial or run a release | [Managed operator runbook](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/RUNBOOK.md) |
+| Diagnose an EC denial or run a release | [Prepare a release handoff](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/konflux-p02/docs/native-plugin-publication.md#hand-off-a-release) |
 
 The catalog lives on `RHEcosystemAppEng/konflux-ai5-evaluation`, branch `main`.
 The [evaluator](https://github.com/RHEcosystemAppEng/agentic_eval_flow/blob/skill-evaluator/Docs/konflux-integration-guide.md) lives on `skill-evaluator`.
@@ -60,7 +60,7 @@ Snapshot image. The publisher reads `report-json.json` from the shared workspace
 matches the approved attestation, then retrieves and verifies the report archive
 it identifies. The `publish-compass` Task sends a batch per skill and records the
 total in `COMPASS_PUBLICATION`. [Trace a missing fact](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/konflux-p02/docs/evaluation-pipelines.md#how-do-my-facts-reach-compass)
-or [inspect the internal architecture](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/docs/ARCHITECTURE.md#how-facts-reach-compass).
+or [verify publication for a push](docs/compass-publication.md#3-opt-in-the-push-and-verify-delivery).
 
 The `pipeline-compass-publication` Component uses the same Tekton bundle builder
 as the build Pipeline. The IntegrationTestScenario resolves the PipelineRun

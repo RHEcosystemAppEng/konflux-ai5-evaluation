@@ -22,7 +22,6 @@ The image and report registry credentials use the native build account's linked
 credentials. Results have a 3,500-byte combined budget and fail on overflow.
 
 Follow the [bundle runbook](../../docs/build-and-update.md) to publish and verify this Task.
-The internal managed repository documents [policy installation](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/policy/README.md)
-and the [versioned result format](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/docs/ARCHITECTURE.md#attested-build-results).
+[Check the approved image](../../docs/build-and-update.md#check-the-plugin-tools-image) with the tenant policy owner and [trace the signed results](../../docs/onboarding.md#reference-for-diagnosing-a-failed-handoff).
 To compare the evidence digest with the attached file, follow the
 [report retrieval guide](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/konflux-p02/docs/evaluation-pipelines.md#retrieve-the-reports).

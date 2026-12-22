@@ -17,7 +17,7 @@ Save [compass-publication-its.yaml](examples/compass-publication-its.yaml) local
 | What to customize | Where to find it |
 |---|---|
 | `metadata.name`, `spec.application`, `COMPONENT` | Replace `example-app` with your Application and both occurrences of `example-plugin` with your Component name. Keep the scenario name unique. |
-| `POLICY_CONFIGURATION` | The tenant’s core evidence EnterpriseContractPolicy in `namespace/name` form. Use the value from the Component’s evidence scenario, for example [this GitLab deployment](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/examples/rh-sre/developer/tenant/enterprise-contract-rh-sre.yaml). If absent, request [tenant setup](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/RUNBOOK.md#onboard-your-plugin). The policy must approve the actual producers and verify the package, report and Compass context. |
+| `POLICY_CONFIGURATION` | The tenant’s core evidence EnterpriseContractPolicy in `namespace/name` form. Use the value from the Component’s evidence scenario. If no evidence scenario exists, ask the tenant operator for the policy namespace and name before installing this scenario. The policy must approve the actual producers and verify the package, report and Compass context. |
 | `COMPASS_URL`, `COMPASS_SECRET`, `COMPASS_TOKEN_KEY` | Use the same Compass endpoint as the build. Provision a dedicated write Secret and supply its name and actual token key name. Keep the build’s read credential separate. |
 | `REGISTRY_SECRET` | Registry read Secret with key `.dockerconfigjson` for the candidate image, signed attestations and report attachment. |
 | Trust, storage and access | This PipelineRun mounts ConfigMap `trusted-ca` with key `ca-bundle.crt` and requests a 1 GiB ReadWriteOnce workspace. Confirm integration service account image pulls and network access to the registry and Compass. The publisher uses the fact prefix `ai5-marketplace:default/`. Confirm the target catalog expects it. |
@@ -54,6 +54,18 @@ custom.appstudio.openshift.io/compass-publish: 'true'
 1. [Merge a matching change](onboarding.md#5-request-a-full-evaluation). Open the resulting push Snapshot and select the Compass integration run. A failed build without a Snapshot cannot start the scenario.
 2. Check that the publication run carries `appstudio.openshift.io/component` matching `COMPONENT` and the opt-in label above. If `select-component` returns `skip`, check label propagation and the target name. The selected Component must occur once in the Snapshot.
 3. Confirm `verify-enterprise-contract` passed. The publisher uses the signed build statement to locate and verify the report archive. A failed check stops publication.
-4. Inspect the `publish-compass` TaskRun’s `COMPASS_PUBLICATION` result for `facts_published`. The build’s `TEST_OUTPUT_PUBLICATION` only covers the registry upload. [Check a specific skill, image and fact](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/konflux-p02/docs/evaluation-pipelines.md#how-do-my-facts-reach-compass) or use the [operator commands](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/RUNBOOK.md#confirm-compass-publication).
+4. Inspect the `publish-compass` TaskRun’s `COMPASS_PUBLICATION` result for `facts_published`. The build’s `TEST_OUTPUT_PUBLICATION` only covers the registry upload. [Check a specific skill, image and fact](https://github.com/RHEcosystemAppEng/agentic-plugins/blob/konflux-p02/docs/evaluation-pipelines.md#how-do-my-facts-reach-compass).
 
-Before retrying a failed publisher, check which batches Compass already accepted. A rerun can resend facts from the selected revision. [Trace the signed evidence](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/docs/ARCHITECTURE.md#how-facts-reach-compass) for details.
+To check the result from the CLI, set `PUBLICATION_RUN` to the Compass integration PipelineRun name from the push Snapshot. Use the context and namespace from [onboarding](onboarding.md#0-create-the-application-and-component).
+
+```sh
+oc --context="$KONFLUX_CONTEXT" -n "$DEV_NS" get taskruns \
+  -l "tekton.dev/pipelineRun=$PUBLICATION_RUN" -o json |
+  jq '.items[] | {task: .metadata.labels["tekton.dev/pipelineTask"],
+    status: .status.conditions[0].reason,
+    publication: [.status.results[]? | select(.name == "COMPASS_PUBLICATION") | .value]}'
+```
+
+An empty `publication` list is expected for the selection and verification tasks. If the publisher has no result, inspect its status and logs.
+
+Before retrying a failed publisher, check which batches Compass already accepted. A rerun can resend facts from the selected revision.

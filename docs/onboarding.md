@@ -23,7 +23,7 @@ An **Application** groups related plugins. A **Component** tells Konflux where t
 **Tenant operator.** Confirm access to the developer namespace, build pipelines and the approved build and policy configuration. Reuse the team’s Application if present. Follow the official [Application guide](https://konflux-ci.dev/docs/building/creating/) and the appropriate provider instructions.
 
 - **GitHub** — Install the tenant’s [Konflux GitHub App](https://konflux-ci.dev/docs/building/creating-github/) on the repository or ask its administrator. Use the manifest below to supply custom build files.
-- **GitLab** — [Set up the GitLab source control Secret](https://konflux-ci.dev/docs/building/creating-gitlab/) and follow the [internal tenant runbook](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/RUNBOOK.md#onboard-your-plugin) to render the Component, ImageRepository and build definitions. Skip the GitHub template. Continue at step 1 to review the rendered files.
+- **GitLab** — [Set up the GitLab source control Secret](https://konflux-ci.dev/docs/building/creating-gitlab/) and ask your tenant operator to prepare the Component, ImageRepository and build definitions. Skip the GitHub template. Continue at step 1 to review the rendered files.
 
 ### GitHub example
 

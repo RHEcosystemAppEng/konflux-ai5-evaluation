@@ -28,9 +28,9 @@ IntegrationTestScenario's `spec.resolverRef.params`. Inspect that reference with
 
 ## Check the plugin tools image
 
-The [publication-pipeline-tools Component](https://konflux-ui.apps.stone-prod-p02.hjvn.p1.openshiftapps.com/ns/ai5-marketplace-tenant/applications/publication-pipeline-impl/components/publication-pipeline-tools) (internal) builds the [shared image](onboarding.md#choose-the-plugin-tools-image). Changing the image alone does not require rebuilding the Task bundles.
+The `publication-pipeline-tools` Component builds the [shared image](onboarding.md#choose-the-plugin-tools-image). Changing the image alone does not require rebuilding the Task bundles.
 
-1. Compare the two build parameters printed above for **both** events. Enterprise Contract (EC) checks which images produced the evidence. Have the policy owner confirm `tools-image` in `plugin_tools_images` and `evidence-image` in `plugin_evidence_images`, even when both use the same digest. See the [producer configuration](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/docs/CONSUMER-CONTRACT.md) (internal).
+1. Compare the two build parameters printed above for **both** events. Enterprise Contract (EC) checks which images produced the evidence. Have the policy owner confirm `tools-image` in `plugin_tools_images` and `evidence-image` in `plugin_evidence_images`, even when both use the same digest.
 2. Confirm the build service account can pull the image. For publication, check the integration service account separately and inspect `spec.params` → `PUBLISHER_IMAGE` in the [scenario](compass-publication.md). Changing the build files leaves an installed scenario unchanged.
 3. Check the PR for successful preparation, `PLUGIN_VERIFICATION` and `COMPASS_CONTEXT`. Check EC feedback on the Snapshot. For an opted-in push, confirm `COMPASS_PUBLICATION` and the skill’s facts in Compass.
 
@@ -128,7 +128,7 @@ Expect `Pushed: <registry>/<task>:<version>@sha256:…` and the intended Task na
 1. Review the old and new digest-qualified references with the managed team.
    Check producer approvals, including `tools_image` and `evidence_image`.
    Keep gateway, review, CA and mirror settings specific to the consumer.
-   Follow the [internal runbook](https://gitlab.cee.redhat.com/ai5-marketplace/plugin-pipeline/-/blob/per-plugin-componnent/RUNBOOK.md) to compare both invocations.
+   [Inspect the resolved bundles](#inspect-a-consumers-bundles) and compare the PR and push image digests.
 2. For durable releases, update the applicable parameter in both files.
    Use `evaluation-task-bundle`, `label-task-bundle`, `verify-task-bundle` or
    `compass-task-bundle` for the corresponding Task. Keep `prepare-task-bundle`
