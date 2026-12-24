@@ -33,7 +33,7 @@ spec:
       default: "mcp-endpoints"
       description: >-
         MCP owner's Secret in the Konflux TaskRun namespace with optional
-        backend-endpoints and openapi-endpoints keys.
+        backend-endpoints, openapi-endpoints, oauth-endpoints, and tool-policy-endpoints keys.
     - name: llm-agent-secret
       type: string
       default: "mcp-eval-llm-agent"
@@ -113,6 +113,18 @@ spec:
               name: $(params.mcp-endpoints)
               key: openapi-endpoints
               optional: true
+        - name: OAUTH_ENDPOINTS
+          valueFrom:
+            secretKeyRef:
+              name: $(params.mcp-endpoints)
+              key: oauth-endpoints
+              optional: true
+        - name: TOOL_POLICY_ENDPOINTS
+          valueFrom:
+            secretKeyRef:
+              name: $(params.mcp-endpoints)
+              key: tool-policy-endpoints
+              optional: true
         - name: LLM_AGENT_SECRET
           value: $(params.llm-agent-secret)
         - name: LLM_JUDGE_SECRET
@@ -153,13 +165,15 @@ spec:
         declare -A ENDPOINT_LISTS=(
           [BACKEND]="${BACKEND_ENDPOINTS:-}"
           [OPENAPI]="${OPENAPI_ENDPOINTS:-}"
+          [OAUTH]="${OAUTH_ENDPOINTS:-}"
+          [TOOL_POLICY]="${TOOL_POLICY_ENDPOINTS:-}"
         )
         ENDPOINT_LISTS[LLM]=$(read_target_endpoints "$LLM_AGENT_SECRET")
         ENDPOINT_LISTS[LLM_JUDGE]=$(read_target_endpoints "$LLM_JUDGE_SECRET")
         ENDPOINT_LISTS[COMPASS]=$(read_target_endpoints "$COMPASS_SECRET")
 
         declare -A EGRESS_RULES
-        for GROUP in BACKEND LLM LLM_JUDGE COMPASS OPENAPI; do
+        for GROUP in BACKEND LLM LLM_JUDGE COMPASS OPENAPI OAUTH TOOL_POLICY; do
           PARAMETER="${GROUP}_ENDPOINTS"
           DESTINATIONS="${ENDPOINT_LISTS[$GROUP]}"
           EGRESS_RULES[$GROUP]=""
@@ -280,23 +294,26 @@ spec:
                       abevalflow/mcp-server: "true"
         EOF
 
-        for GROUP in BACKEND LLM COMPASS OPENAPI; do
+        for GROUP in BACKEND LLM COMPASS OPENAPI OAUTH TOOL_POLICY; do
           case "$GROUP" in
             BACKEND) LABEL=mcp-server ;;
             LLM) LABEL=llm-access ;;
             COMPASS) LABEL=compass-access ;;
             OPENAPI) LABEL=openapi-access ;;
+            OAUTH) LABEL=oauth-access ;;
+            TOOL_POLICY) LABEL=tool-policy-access ;;
           esac
           RULES="egress: []"
           if [ -n "${EGRESS_RULES[$GROUP]}" ]; then
             RULES=$(printf 'egress:\n%s' "${EGRESS_RULES[$GROUP]}")
           fi
+          GROUP_NAME="${GROUP,,}"
           cat <<EOF >> /tmp/network-policies/policies.yaml
         ---
         apiVersion: networking.k8s.io/v1
         kind: NetworkPolicy
         metadata:
-          name: mcp-eval-${GROUP,,}-egress
+          name: mcp-eval-${GROUP_NAME//_/-}-egress
         spec:
           podSelector:
             matchLabels:

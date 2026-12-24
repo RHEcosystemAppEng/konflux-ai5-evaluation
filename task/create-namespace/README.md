@@ -55,7 +55,7 @@ evaluation needs:
 | Component | Allowed outgoing traffic, in addition to DNS |
 |---|---|
 | Your MCP server (chart pods) | Other chart pods and your declared backend endpoints |
-| Conformance evaluator (`mcp-conformance-eval`) | The MCP server port and your declared OpenAPI endpoints |
+| Conformance evaluator (`mcp-conformance-eval`) | The MCP server port and your declared OpenAPI, OAuth, and tool policy endpoints |
 | Behavioral evaluator (`mcp-behavioral-eval`) | The MCP server port and the LLM endpoints |
 | Compass publisher (`publish-to-compass`) | The Compass endpoints |
 
@@ -69,6 +69,8 @@ namespace:
 - `backend-endpoints`: services your MCP server calls.
 - `openapi-endpoints`: only if your OpenAPI spec is hosted outside the MCP
   server.
+- `oauth-endpoints`: the external HTTPS endpoint and metadata host for the OAuth probe.
+- `tool-policy-endpoints`: the external test endpoint used by the tool annotation check.
 
 Each is a comma-separated list of `IPv4:port` pairs (TCP), for example
 `192.0.2.10:443,192.0.2.11:8443`.

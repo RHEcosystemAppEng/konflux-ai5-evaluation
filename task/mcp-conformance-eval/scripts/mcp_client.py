@@ -23,6 +23,7 @@ from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any, Literal
+from urllib.parse import urlsplit
 
 import httpx
 
@@ -30,6 +31,20 @@ DEFAULT_PROTOCOL_VERSION = "2025-06-18"
 ACCEPT_HEADER = "application/json, text/event-stream"
 CLIENT_INFO = {"name": "mcp-conformance-eval-probe", "version": "0.1"}
 _SSE_LINE_ENDING = re.compile(r"\r\n|\r|\n")
+
+
+def http_origin(url: str, *, require_https: bool = False) -> tuple[str, str, int] | None:
+    """Return the origin of an absolute HTTP URL without credentials or a fragment."""
+    if not url or any(ord(char) <= 32 or char in "\\#\x7f" for char in url):
+        return None
+    try:
+        parts = urlsplit(url)
+        schemes = ("https",) if require_https else ("http", "https")
+        if parts.scheme in schemes and parts.hostname and parts.username is None and parts.port != 0:
+            return parts.scheme, parts.hostname, parts.port or (443 if parts.scheme == "https" else 80)
+    except ValueError:
+        pass
+    return None
 
 
 @dataclass
@@ -50,6 +65,8 @@ class RpcResponse:
 
 def tools_list_error(response: RpcResponse) -> str | None:
     """Describe an unusable tools/list response. An empty tools array is valid."""
+    if response.status_code != 200:
+        return f"tools/list returned HTTP {response.status_code}, expected 200"
     message = response.message
     if not isinstance(message, dict):
         return "tools/list did not return a JSON-RPC object"
@@ -126,6 +143,7 @@ class MCPClient:
         timeout: float = 30.0,
         protocol_version: str = DEFAULT_PROTOCOL_VERSION,
         probe_deadline: float | None = None,
+        access_token: str | None = None,
     ) -> None:
         self.endpoint_url = endpoint_url
         self.timeout = timeout
@@ -133,6 +151,7 @@ class MCPClient:
         self.protocol_version = protocol_version
         self.negotiated_version: str | None = None
         self.session_id: str | None = None
+        self._access_token = access_token
         self._client = httpx.Client(timeout=timeout)
 
     # -- context management -------------------------------------------------
@@ -173,12 +192,15 @@ class MCPClient:
         *,
         include_session: bool = True,
         include_version: bool = True,
+        read_body: bool = True,
     ) -> RpcResponse:
         """POST a JSON-encoded payload and return the parsed response.
 
         Raises :class:`MCPConnectionError` on connection errors or timeouts.
         """
         headers = {"Accept": ACCEPT_HEADER, "Content-Type": "application/json"}
+        if self._access_token is not None:
+            headers["Authorization"] = f"Bearer {self._access_token}"
         if include_version:
             headers["MCP-Protocol-Version"] = self.negotiated_version or self.protocol_version
         if include_session and self.session_id:
@@ -194,7 +216,9 @@ class MCPClient:
             ):
                 content_type = resp.headers.get("content-type", "")
                 notification_body_present = False
-                if request_id is None:
+                if not read_body:
+                    message = None
+                elif request_id is None:
                     # The notification response is valid only if the body is empty.
                     notification_body_present = bool(next(resp.iter_bytes(), b""))
                     message = None
@@ -214,11 +238,11 @@ class MCPClient:
                     message=message,
                     notification_body_present=notification_body_present,
                 )
-        except httpx.HTTPError as exc:
+        except (httpx.HTTPError, httpx.InvalidURL, UnicodeError) as exc:
             raise MCPConnectionError(str(exc)) from exc
 
     # -- plain GET (non-JSON-RPC, e.g. fetching an OpenAPI contract) ---------
-    def get(self, url: str) -> tuple[int, str, str]:
+    def get(self, url: str, *, follow_redirects: bool = True) -> tuple[int, str, str]:
         """GET ``url`` and return ``(status_code, content_type, text)``.
 
         A plain HTTP GET, not a JSON-RPC call - used to fetch side artifacts such
@@ -229,13 +253,15 @@ class MCPClient:
         headers = {"Accept": "application/json, application/yaml, text/yaml, */*"}
         try:
             with self._within_probe_deadline():
-                resp = self._client.get(url, headers=headers, follow_redirects=True)
-        except httpx.HTTPError as exc:
+                resp = self._client.get(url, headers=headers, follow_redirects=follow_redirects)
+        except (httpx.HTTPError, httpx.InvalidURL, UnicodeError) as exc:
             raise MCPConnectionError(str(exc)) from exc
         return resp.status_code, resp.headers.get("content-type", ""), resp.text
 
     # -- MCP protocol helpers ----------------------------------------------
-    def initialize(self, *, request_id: Any = 1, params: dict[str, Any] | None = None) -> RpcResponse:
+    def initialize(
+        self, *, request_id: Any = 1, params: dict[str, Any] | None = None, read_body: bool = True
+    ) -> RpcResponse:
         """Send the ``initialize`` request and capture session id + negotiated version."""
         body = {
             "jsonrpc": "2.0",
@@ -250,7 +276,7 @@ class MCPClient:
         }
         # No Mcp-Session-Id yet, and MCP-Protocol-Version is a post-init header
         # (the version is negotiated via the params body here).
-        resp = self.post(body, include_session=False, include_version=False)
+        resp = self.post(body, include_session=False, include_version=False, read_body=read_body)
         # Session id lives in the response headers (case-insensitive).
         for key, value in resp.headers.items():
             if key.lower() == "mcp-session-id":
@@ -270,6 +296,16 @@ class MCPClient:
     def list_tools(self, *, request_id: Any = 2, cursor: str | None = None) -> RpcResponse:
         params: dict[str, Any] = {"cursor": cursor} if cursor else {}
         return self.post({"jsonrpc": "2.0", "id": request_id, "method": "tools/list", "params": params})
+
+    def call_tool(self, name: str, arguments: dict[str, Any], *, request_id: int) -> RpcResponse:
+        return self.post(
+            {
+                "jsonrpc": "2.0",
+                "id": request_id,
+                "method": "tools/call",
+                "params": {"name": name, "arguments": arguments},
+            }
+        )
 
     def list_all_tools(
         self, *, max_pages: int = 50
