@@ -61,7 +61,7 @@ def generate_mcp_eval_fact_files(
     """Generate check-level fact data files without publishing.
 
     Each file contains ``{"facts": [{"factRef": "...", "entityRef": "...", "data": {...}}]}``
-    — one fact per check result.
+    — one fact per check result. The output directory belongs to the current entity.
     """
     output_dir.mkdir(parents=True, exist_ok=True)
     evaluated_at = datetime.now(UTC)
@@ -71,11 +71,13 @@ def generate_mcp_eval_fact_files(
         phase_checks = phase_map[phase_result.phase]["checks"]
 
         for check in phase_result.checks:
+            fact_ref = phase_checks[check.check_id]["fact_ref"]
             if check.status == "not_evaluated":
+                path = output_dir / f"{_sanitize_fact_ref(fact_ref)}.json"
+                path.unlink(missing_ok=True)
                 logger.info("Skipping not-evaluated check %s", check.check_id)
                 continue
 
-            fact_ref = phase_checks[check.check_id]["fact_ref"]
             fact_data = build_check_fact_data(check, fact_ref, entity_ref, evaluated_at)
             written.append(_write_fact_file(fact_data, fact_ref, output_dir))
 

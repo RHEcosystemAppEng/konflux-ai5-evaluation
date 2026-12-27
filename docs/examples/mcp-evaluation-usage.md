@@ -16,7 +16,7 @@ See [What is evaluated](#what-is-evaluated) for what each evaluation checks.
 
 > **WARNING:** the behavioral evaluation runs the MCP server's tools against its
 > backend and can be destructive. Read the
-> [warning on the `mcpchecker` label](#4-repository-label-only-if-you-want-behavioral-evaluation)
+> [warning on the `mcpchecker` label](#5-repository-label-only-if-you-want-behavioral-evaluation)
 > before adding the label to a pull request.
 
 ## Contents
@@ -39,7 +39,7 @@ See [What is evaluated](#what-is-evaluated) for what each evaluation checks.
 | Tier | Task | Needs deployed server | Uses LLM | Checks |
 |------|------|-----------------------|----------|--------|
 | Static | `mcp-static-eval-oci-ta` | No | No | Secrets in source (gitleaks), user-code execution (semgrep), license compliance (licensee) |
-| Conformance | `mcp-conformance-eval` | Yes | No | HTTP transport, MCP protocol, schema conformance, tool annotations, rate limiting, OpenAPI conformance |
+| Conformance | `mcp-conformance-eval` | Yes | No | HTTP transport, MCP protocol, schema conformance, tool annotations, rate limiting, OpenAPI conformance, OAuth resource server, tool annotation accuracy and gateability |
 | Behavioral | `mcp-behavioral-eval` | Yes | Yes | Tool correctness, edge-case handling, sensitive-data redaction |
 
 ## Prerequisites
@@ -103,7 +103,7 @@ Helm hooks and CRD installation are disabled for the same reason.
 | `mcp-eval-<mcp-server-name>-kubeconfig` | `kubeconfig` | [Test cluster maintainers](#support) | Credentials to access the test cluster. Specific to your MCP server: it can only create and manage namespaces for that server, so each server needs its own |
 | `image-pull-secret` | `.dockerconfigjson` | You | Registry credentials to pull your MCP server image on the test cluster |
 | `git-secret` | `password` (Git API token) | You | Git API token with read-only access to your repository's PRs/MRs, to read their labels |
-| `mcp-endpoints` | `backend-endpoints`, `openapi-endpoints` (both optional) | You | External addresses your MCP server may reach during the evaluation. Without them the evaluation namespace has no external access. See [Network access](#network-access) |
+| `mcp-endpoints` | `backend-endpoints`, `openapi-endpoints`, `oauth-endpoints` | You | External addresses needed by your MCP server and the conformance probes. See [Network access](#network-access) |
 
 Token permissions for `git-secret` (read-only is enough, the token never writes):
 
@@ -129,18 +129,50 @@ oc create secret generic git-secret \
   --namespace=<your-tenant-namespace> \
   --from-literal=password=<git-api-token>
 
-# Only if your MCP server calls external services (see Network access)
+# Include the keys for the external endpoints your server and probes use.
 oc create secret generic mcp-endpoints \
   --namespace=<your-tenant-namespace> \
   --from-literal=backend-endpoints='<ip>:<port>[,<ip>:<port>]' \
-  --from-literal=openapi-endpoints='<ip>:<port>[,<ip>:<port>]'
+  --from-literal=openapi-endpoints='<ip>:<port>[,<ip>:<port>]' \
+  --from-literal=oauth-endpoints='<ip>:<port>[,<ip>:<port>]'
 ```
 
 If your MCP server needs extra runtime credentials (for example backend API
 keys), create them in the same namespace and list their names, comma
 separated, in the `credentials-secrets` param of `deploy-mcp`.
 
-### 4. Repository label (only if you want behavioral evaluation)
+### 4. Conformance inputs
+
+Set `oauth-resource-url` to the canonical HTTPS endpoint of the MCP test
+deployment. Both Scorecard probes use this endpoint. Serve protected resource
+metadata on the same HTTPS origin. Set `oauth-expected-issuer` to the non-default
+authorization server issuer configured on that deployment. Give the test cluster
+maintainers `cases.yaml` for a per-server tool-check Secret. The fixture has no
+`server_url` field. It names an inventory identity and, for each tool, test
+arguments, an allowed and denied identity, and a read-only call that observes
+test state. The observer must return a JSON object keyed by stable record IDs, for example
+`{"sample-1": {"value": 1}}`. The probe reads it from `structuredContent` or a
+single JSON text item. Use disposable data and reset it before each run or retry.
+Pass the Secret name through `tool-check-secret`. Set `secrets-namespace` if the
+Secret lives outside `mcp-eval-secrets`. The Task stops at setup if it cannot
+stage `cases.yaml`.
+
+Set the values once in `spec.params` on your existing Pipelines-as-Code
+`Repository` resource. Both PipelineRuns use them through the
+[shared Task wiring](#shared-tasks). [Pipelines-as-Code custom parameters](https://docs.pipelinesascode.com/v0.44.0/docs/advanced/custom-parameters/)
+
+```yaml
+spec:
+  params:
+  - name: mcp_eval_oauth_resource_url
+    value: <https-mcp-test-endpoint>
+  - name: mcp_eval_oauth_expected_issuer
+    value: <test-authorization-server-issuer>
+  - name: mcp_eval_tool_check_secret
+    value: <tool-check-fixture-secret>
+```
+
+### 5. Repository label (only if you want behavioral evaluation)
 
 Create a label named `mcpchecker` in your Git repository. Add it to a pull
 request to turn on behavioral evaluation for that PR and for the push after it
@@ -235,8 +267,9 @@ optional `mcp-endpoints` Secret in your tenant namespace:
 |-----|-----------------|---------|
 | `backend-endpoints` | Your MCP server calls a backend outside the cluster. | `192.0.2.10:443` |
 | `openapi-endpoints` | Your OpenAPI spec is hosted outside the MCP server's own Service. A spec served by the MCP Service needs no entry. | `192.0.2.20:443` |
+| `oauth-endpoints` | The OAuth and tool annotation policy probes connect to the HTTPS MCP endpoint. | `192.0.2.30:443` |
 
-Both keys hold comma-separated, literal `IPv4:port` pairs (TCP), for example
+Each key holds comma-separated, literal `IPv4:port` pairs (TCP), for example
 `192.0.2.10:443,192.0.2.11:8443`. Resolve hostnames yourself, using the target
 cluster's DNS, before the run. The address and port must be the final
 destination (after any Kubernetes Service translation) and must stay valid for
@@ -244,7 +277,7 @@ the whole run. A missing or empty key adds no external access. The MCP server
 can keep using hostnames in its configuration, since DNS is allowed.
 
 **WARNING:** Point the backends at test or dummy endpoints, never production (see the
-[warning above](#4-repository-label-only-if-you-want-behavioral-evaluation)).
+[warning above](#5-repository-label-only-if-you-want-behavioral-evaluation)).
 
 If a tool call fails to reach its backend during evaluation, check that the
 address is listed in `backend-endpoints` and still current.
@@ -385,6 +418,12 @@ parameter.
   params:
   - name: namespace-name
     value: $(tasks.create-namespace.results.namespace-name)
+  - name: oauth-resource-url
+    value: '{{mcp_eval_oauth_resource_url}}'
+  - name: oauth-expected-issuer
+    value: '{{mcp_eval_oauth_expected_issuer}}'
+  - name: tool-check-secret
+    value: '{{mcp_eval_tool_check_secret}}'
   workspaces:
   - name: reports
     workspace: mcp-eval
@@ -610,6 +649,9 @@ defaults in the table apply.
 | `mcp-static-eval-oci-ta` | `allowed-licenses` | `""` | Space-separated SPDX ids (e.g. `"apache-2.0 mit"`) replacing the built-in allow-list |
 | | `source-subdir` | `.` | Subdirectory of the source to scan |
 | `mcp-conformance-eval` | `mcp-path` | `/mcp` | MCP endpoint path |
+| | `oauth-resource-url` / `oauth-expected-issuer` | Required | HTTPS test MCP endpoint and its configured issuer |
+| | `tool-check-secret` | Required | Name of the target-cluster Secret containing `cases.yaml` |
+| | `secrets-namespace` | `mcp-eval-secrets` | Target-cluster namespace of the tool-check Secret |
 | | `openapi-url` | `""` | Explicit OpenAPI contract URL; empty probes well-known paths on the server root (a server publishing no contract fails the check) |
 | | `timeout` / `job-timeout` | `30` / `300` | Per-request and whole-job timeouts (seconds) |
 | | `service-name` / `service-port` | `mcp-server` / `8080` | Service of the deployed server |

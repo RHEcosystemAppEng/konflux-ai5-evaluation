@@ -16,9 +16,17 @@ probes as a Kubernetes Job on the target cluster.
 | timeout | Per-request HTTP timeout (seconds) | `30` | false |
 | job-timeout | Timeout for probe Job (seconds) | `300` | false |
 | openapi-url | Explicit OpenAPI contract URL | `""` | false |
+| oauth-resource-url | Canonical HTTPS MCP endpoint for both Scorecard probes | | true |
+| oauth-expected-issuer | Non-default authorization server issuer configured on the test deployment | | true |
+| tool-check-secret | Component-specific Secret with the `cases.yaml` tool check fixture | | true |
+| secrets-namespace | Namespace on the target cluster containing the fixture Secret | `mcp-eval-secrets` | false |
 | mcp-path | URL path suffix for MCP Streamable HTTP endpoint | `/mcp` | false |
 | job-template | Relative path to the Kubernetes Job template (from task directory) | `templates/mcp-conformance-eval-job.yaml` | false |
 | pipeline-run-id | Pipeline run ID for unique job naming; task run UID used if empty | `""` | false |
+
+The tool annotation accuracy check requires explicit boolean `readOnlyHint` and
+`destructiveHint` values for every tool. The probe uses `destructiveHint` when
+evaluating tools that can modify state.
 
 ## Results
 
@@ -50,6 +58,12 @@ probes as a Kubernetes Job on the target cluster.
   params:
   - name: namespace-name
     value: $(tasks.create-namespace.results.namespace-name)
+  - name: oauth-resource-url
+    value: <https-mcp-test-endpoint>
+  - name: oauth-expected-issuer
+    value: <test-authorization-server-issuer>
+  - name: tool-check-secret
+    value: <tool-check-fixture-secret>
   workspaces:
   - name: reports
     workspace: shared-workspace

@@ -442,8 +442,9 @@ Run pods are isolated by three kinds of policy:
 - **NetworkPolicies, per run namespace:** `create-namespace` installs a
   default-deny policy, then opens DNS, the evaluator-to-MCP path, traffic
   between the chart pods, and the declared endpoints: the `egress-endpoints`
-  key of the maintainers' [Secrets](#5-secrets), and the `backend-endpoints`
-  and `openapi-endpoints` keys of the owner's `mcp-endpoints` Secret.
+  key of the maintainers' [Secrets](#5-secrets), and the `backend-endpoints`,
+  `openapi-endpoints`, and `oauth-endpoints` keys of
+  the owner's `mcp-endpoints` Secret.
 
 The BANP and the default-deny NetworkPolicy are two layers of the same
 default; only the NetworkPolicy also blocks ingress from outside the cluster.
@@ -461,6 +462,7 @@ needs no change to `create-namespace`:
 | `abevalflow/mcp-server` | Ingress from MCP clients on `service-port`, traffic between chart pods, egress to `backend-endpoints` | `deploy-mcp`, on chart pods |
 | `abevalflow/mcp-client` | Egress to the MCP server on `service-port` | `mcp-conformance-eval`, `mcp-behavioral-eval` |
 | `abevalflow/openapi-access` | Egress to `openapi-endpoints` | `mcp-conformance-eval` |
+| `abevalflow/oauth-access` | Egress to the shared HTTPS MCP endpoint in `oauth-endpoints` | `mcp-conformance-eval` |
 | `abevalflow/llm-access` | Egress to the LLM endpoints | `mcp-behavioral-eval` |
 | `abevalflow/compass-access` | Egress to the Compass endpoints | `publish-to-compass` |
 
@@ -627,9 +629,8 @@ Install these once:
 
 For each MCP server:
 
-1. **Create the server's ServiceAccount and a kubeconfig for it.** No RBAC is
-   needed; the ServiceAccount gets its permissions from the
-   [setup](#target-cluster-setup).
+1. **Create the server's ServiceAccount and a kubeconfig for it.** The
+   ServiceAccount gets its base permissions from the [setup](#target-cluster-setup).
 
    Use a long-lived ServiceAccount token Secret. A token from `oc create token`
    expires and would break the MCP server's pipelines.
@@ -721,7 +722,13 @@ For each MCP server:
 2. **Hand the kubeconfig to the MCP server owners.** They store it as the Secret
    `mcp-eval-<mcp-server-name>-kubeconfig` in their Konflux tenant namespace, as
    described in the user guide.
-3. **Point the owners to the
+3. **Provision the tool-check Secret.** Store the owner's `cases.yaml` in a
+   per-server Secret in `mcp-eval-secrets` on the target cluster by default.
+   Grant `get` on that Secret to the server's ServiceAccount using a namespaced
+   Role with the Secret's name in `resourceNames`. Give the owner the Secret
+   name and any namespace override for the
+   [shared onboarding parameters](mcp-evaluation-usage.md#4-conformance-inputs).
+4. **Point the owners to the
    [user guide prerequisites](mcp-evaluation-usage.md#prerequisites)** for
    everything else they must set up.
 
