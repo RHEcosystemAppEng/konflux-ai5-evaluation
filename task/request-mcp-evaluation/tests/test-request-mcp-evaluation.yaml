@@ -1,0 +1,389 @@
+# Tests request-mcp-evaluation against the stub runner Pipeline that
+# pre-apply-task-hook.sh installs in mcp-eval-runner-test, using a kubeconfig
+# with the appstudio-pipeline token.
+#   success: facts/x.json and reports/y.json are unpacked; the task succeeds.
+#   failure: the task fails, its log has the failed task's log ("boom"), and no
+#            results are unpacked.
+#   duplicate: the failure case's pipeline-run-uid again names a PipelineRun
+#            that already exists, and the task fails with "already exists".
+#   guard:   as system:serviceaccount:mcp-eval:mcp-eval-foo-sa, a correct
+#            PipelineRun for foo (named mcp-eval-<uid>, labeled with foo
+#            and <uid>) is accepted; every disallowed shape, including a
+#            wrong uid in the name, a missing or mismatched
+#            abevalflow/server-pipeline-run-uid label and a bad or missing
+#            pipeline-run-uid, and an UPDATE are denied with the guard's
+#            message. I-4: valid timeouts {pipeline, tasks, finally}
+#            accepted; pipeline>3h / unknown key / tasks+finally>pipeline
+#            denied.
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: test-request-mcp-evaluation
+spec:
+  workspaces:
+    - name: tests-workspace
+      description: The workspace provided by the test runner script.
+  tasks:
+    - name: setup-kubeconfig
+      workspaces:
+        - name: kubeconfig-ws
+          workspace: tests-workspace
+          subPath: kubeconfig
+      taskSpec:
+        workspaces:
+          - name: kubeconfig-ws
+        steps:
+          - name: create-kubeconfig
+            image: bitnami/kubectl:latest
+            env:
+              - name: NAMESPACE
+                value: $(context.pipelineRun.namespace)
+            script: |
+              #!/bin/bash
+              set -euo pipefail
+              KUBECONFIG_PATH="$(workspaces.kubeconfig-ws.path)/kubeconfig"
+              TOKEN=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
+              CA_DATA=$(base64 -w0 < /var/run/secrets/kubernetes.io/serviceaccount/ca.crt)
+              cat > "$KUBECONFIG_PATH" <<EOF
+              apiVersion: v1
+              kind: Config
+              clusters:
+              - cluster:
+                  certificate-authority-data: ${CA_DATA}
+                  server: https://${KUBERNETES_SERVICE_HOST}:${KUBERNETES_SERVICE_PORT}
+                name: test-cluster
+              contexts:
+              - context:
+                  cluster: test-cluster
+                  user: test-user
+                name: test-context
+              current-context: test-context
+              users:
+              - name: test-user
+                user:
+                  token: ${TOKEN}
+              EOF
+              # The failure cases start TaskRuns that mount it from a Secret.
+              kubectl create secret generic test-request-kubeconfig -n "$NAMESPACE" \
+                --from-file=kubeconfig="$KUBECONFIG_PATH" --dry-run=client -o yaml | kubectl apply -f -
+              # The owner's endpoint Secret; the task passes its openapi-endpoints on.
+              kubectl create secret generic mcp-endpoints -n "$NAMESPACE" \
+                --from-literal=openapi-endpoints="10.0.0.5:8443" \
+                --from-literal=openapi-url="https://10.0.0.5:8443/openapi.json" --dry-run=client -o yaml | kubectl apply -f -
+              echo "Created the test kubeconfig"
+
+    - name: run-success
+      runAfter:
+        - setup-kubeconfig
+      taskRef:
+        name: request-mcp-evaluation
+      params:
+        - name: component-name
+          value: foo
+        - name: server-namespace
+          value: mcp-eval-request-success
+        - name: pipeline-run-uid
+          value: $(context.pipelineRun.uid)
+        - name: SOURCE_ARTIFACT
+          value: pass
+        - name: runner-namespace
+          value: mcp-eval-runner-test
+        - name: poll-interval-seconds
+          value: "5"
+      workspaces:
+        - name: reports
+          workspace: tests-workspace
+          subPath: success-reports
+        - name: target-kubeconfig
+          workspace: tests-workspace
+          subPath: kubeconfig
+
+    - name: verify-success
+      runAfter:
+        - run-success
+      params:
+        - name: uid
+          value: $(context.pipelineRun.uid)
+      workspaces:
+        - name: reports
+          workspace: tests-workspace
+          subPath: success-reports
+      taskSpec:
+        params:
+          - name: uid
+        workspaces:
+          - name: reports
+        steps:
+          - name: check
+            image: bitnami/kubectl:latest
+            env:
+              - name: UID_VALUE
+                value: $(params.uid)
+            script: |
+              #!/bin/bash
+              set -euo pipefail
+              fail() { echo "FAIL: $*"; exit 1; }
+              REPORTS="$(workspaces.reports.path)"
+              RUNNER_PIPELINERUN="mcp-eval-$UID_VALUE"
+              [ -f "$REPORTS/facts/x.json" ] || fail "facts/x.json was not unpacked"
+              [ -f "$REPORTS/reports/y.json" ] || fail "reports/y.json was not unpacked"
+              # I-4: verify the rendered PipelineRun has the correct timeouts.
+              TIMEOUTS=$(kubectl get pipelinerun "$RUNNER_PIPELINERUN" -n mcp-eval-runner-test \
+                -o 'jsonpath={.spec.timeouts.pipeline} {.spec.timeouts.tasks} {.spec.timeouts.finally}')
+              [ "$TIMEOUTS" = "3h0m0s 2h45m0s 15m0s" ] || [ "$TIMEOUTS" = "3h 2h45m 15m" ] \
+                || fail "unexpected timeouts: $TIMEOUTS"
+              ENDPOINTS=$(kubectl get pipelinerun "$RUNNER_PIPELINERUN" -n mcp-eval-runner-test \
+                -o 'jsonpath={.spec.params[?(@.name=="openapi-endpoints")].value}')
+              [ "$ENDPOINTS" = "10.0.0.5:8443" ] || fail "unexpected openapi-endpoints: $ENDPOINTS"
+              URL=$(kubectl get pipelinerun "$RUNNER_PIPELINERUN" -n mcp-eval-runner-test \
+                -o 'jsonpath={.spec.params[?(@.name=="openapi-url")].value}')
+              [ "$URL" = "https://10.0.0.5:8443/openapi.json" ] || fail "unexpected openapi-url: $URL"
+              echo "success case passed (I-4: timeouts verified)"
+
+    - name: verify-failures
+      runAfter:
+        - setup-kubeconfig
+      taskSpec:
+        steps:
+          - name: run-cases
+            image: bitnami/kubectl:latest
+            env:
+              - name: NAMESPACE
+                value: $(context.pipelineRun.namespace)
+              - name: RUN_ID
+                value: $(context.pipelineRun.uid)
+            script: |
+              #!/bin/bash
+              set -euo pipefail
+              fail() { echo "FAIL: $*"; exit 1; }
+
+              # Starts a request-mcp-evaluation TaskRun and waits for it to
+              # fail. Leaves its log in /tmp/<case>.log.
+              expect_failure() {
+                local case="$1" server_namespace="$2" mode="$3" uid="${4:-$RUN_ID-$1}"
+                local taskrun status pod deadline=$((SECONDS + 900))
+                taskrun=$(kubectl create -n "$NAMESPACE" -o name -f - <<EOF
+              apiVersion: tekton.dev/v1
+              kind: TaskRun
+              metadata:
+                generateName: request-mcp-evaluation-$case-
+              spec:
+                serviceAccountName: appstudio-pipeline
+                taskRef:
+                  name: request-mcp-evaluation
+                params:
+                  - {name: component-name, value: foo}
+                  - {name: server-namespace, value: $server_namespace}
+                  - {name: pipeline-run-uid, value: $uid}
+                  - {name: SOURCE_ARTIFACT, value: $mode}
+                  - {name: runner-namespace, value: mcp-eval-runner-test}
+                  - {name: poll-interval-seconds, value: "2"}
+                workspaces:
+                  - name: reports
+                    emptyDir: {}
+                  - name: target-kubeconfig
+                    secret:
+                      secretName: test-request-kubeconfig
+              EOF
+                )
+                echo "$case: started $taskrun"
+                while true; do
+                  status=$(kubectl get "$taskrun" -n "$NAMESPACE" -o 'jsonpath={.status.conditions[0].status}')
+                  [ -n "$status" ] && [ "$status" != "Unknown" ] && break
+                  [ $SECONDS -lt $deadline ] || fail "$case: $taskrun did not finish"
+                  sleep 5
+                done
+                [ "$status" = "False" ] || fail "$case: $taskrun succeeded but should fail"
+                pod=$(kubectl get "$taskrun" -n "$NAMESPACE" -o 'jsonpath={.status.podName}')
+                kubectl logs "$pod" -n "$NAMESPACE" --all-containers | tee "/tmp/$case.log"
+              }
+
+              expect_failure failure mcp-eval-request-failure fail
+              grep -qF "Failed task evaluate" /tmp/failure.log || fail "failure: log lacks the failed task"
+              grep -qxF "boom" /tmp/failure.log || fail "failure: log lacks the failed task log"
+              if grep -q "Unpacked the MCP evaluation results" /tmp/failure.log; then fail "failure: results were unpacked for a failed run"; fi
+              echo "failure case passed"
+
+              # Same uid as the failure case, so the same PipelineRun name.
+              expect_failure duplicate mcp-eval-request-failure pass "$RUN_ID-failure"
+              grep -qF "already exists" /tmp/duplicate.log \
+                || fail "duplicate: log lacks the already exists message"
+              echo "duplicate case passed"
+
+    - name: verify-guard
+      runAfter:
+        - setup-kubeconfig
+      taskSpec:
+        steps:
+          - name: run-cases
+            image: bitnami/kubectl:latest
+            env:
+              - name: RUN_ID
+                value: $(context.pipelineRun.uid)
+            script: |
+              #!/bin/bash
+              set -euo pipefail
+              fail() { echo "FAIL: $*"; exit 1; }
+              RUNNER_NS=mcp-eval-runner-test
+              AS=system:serviceaccount:mcp-eval:mcp-eval-foo-sa
+
+              # A correct PipelineRun for foo. Each case overrides one part.
+              # The uid is short so every name stays within 63 characters.
+              manifest() {
+                local uid="${PR_UID:-$(printf '%.8s' "$RUN_ID")-$CASE}"
+                local name="${NAME:-mcp-eval-$uid}"
+                local uid_label="    abevalflow/server-pipeline-run-uid: ${UID_LABEL:-$uid}"
+                local uid_param="    - {name: pipeline-run-uid, value: \"$uid\"}"
+                [ "${NO_UID_LABEL:-}" != 1 ] || uid_label=""
+                [ "${NO_UID_PARAM:-}" != 1 ] || uid_param=""
+                local ref="${PIPELINE:-  pipelineRef:
+                  name: mcp-eval-runner}"
+                local workspaces="${WORKSPACES:-    - name: data
+                    volumeClaimTemplate:
+                      spec:
+                        accessModes: [ReadWriteOnce]
+                        resources:
+                          requests:
+                            storage: 1Gi}"
+                cat <<EOF
+              apiVersion: tekton.dev/v1
+              kind: PipelineRun
+              metadata:
+                name: $name
+                labels:
+                  abevalflow/server: ${LABEL:-foo}
+              $uid_label
+              ${LABELS_EXTRA:-}
+              ${META_EXTRA:-}
+              spec:
+              $ref
+              ${SPEC_EXTRA:-}
+                taskRunTemplate:
+                  serviceAccountName: ${SA:-mcp-eval-runner-sa}
+              ${TEMPLATE_EXTRA:-}
+                params:
+                  - {name: component-name, value: ${COMPONENT:-foo}}
+                  - {name: server-namespace, value: mcp-eval-request-timeout}
+                  - {name: SOURCE_ARTIFACT, value: guard}
+              $uid_param
+              ${PARAMS_EXTRA:-}
+                workspaces:
+              $workspaces
+              EOF
+              }
+
+              # The data workspace with a claim of the given storage, access mode,
+              # template metadata lines and extra spec lines.
+              claim() {
+                printf '    - name: data\n      volumeClaimTemplate:\n%s        spec:\n%s' "${3:-}" "${4:-}"
+                printf '          accessModes: [%s]\n          resources:\n            requests:\n' "$2"
+                printf '              storage: %s\n' "$1"
+              }
+
+              expect_denied() {
+                local message="$1" out
+                if out=$(manifest | kubectl --as="$AS" create --dry-run=server -n "$RUNNER_NS" -f - 2>&1); then
+                  manifest
+                  fail "$CASE: accepted but should be denied"
+                fi
+                echo "$out"
+                grep -qF "$message" <<< "$out" || fail "$CASE: denial lacks '$message'"
+                echo "$CASE: denied as expected"
+              }
+
+              CASE=accepted
+              ACCEPTED="mcp-eval-$(printf '%.8s' "$RUN_ID")-$CASE"
+              manifest | kubectl --as="$AS" create -n "$RUNNER_NS" -f - \
+                || fail "accepted: a correct PipelineRun for foo was denied"
+              echo "accepted: created $ACCEPTED"
+
+              CASE=component COMPONENT=bar expect_denied "component-name must be the server named by your ServiceAccount"
+              CASE=label LABEL=bar expect_denied "the abevalflow/server label must be the server named by your ServiceAccount"
+              CASE=param PARAMS_EXTRA="    - {name: x, value: y}" \
+                expect_denied "a runner PipelineRun may only set the allowed parameters"
+              CASE=spec PIPELINE="  pipelineSpec:
+                  tasks: []" expect_denied "must not set pipelineSpec"
+              CASE=sa SA=default expect_denied "a runner PipelineRun must run as mcp-eval-runner-sa"
+              CASE=podtemplate TEMPLATE_EXTRA="    podTemplate:
+                    nodeSelector: {x: y}" expect_denied "a runner PipelineRun must run as mcp-eval-runner-sa"
+              CASE=secret WORKSPACES="    - name: data
+                    secret: {secretName: x}" expect_denied "must bind exactly one workspace, data"
+              CASE=second WORKSPACES="    - name: data
+                    volumeClaimTemplate:
+                      spec:
+                        accessModes: [ReadWriteOnce]
+                        resources: {requests: {storage: 1Gi}}
+                  - name: other
+                    emptyDir: {}" expect_denied "must bind exactly one workspace, data"
+              NAME_MESSAGE="the PipelineRun name must be mcp-eval-<pipeline-run-uid>"
+              CASE=name NAME=mcp-eval-bar-1 expect_denied "$NAME_MESSAGE"
+              CASE=name-uid NAME=mcp-eval-other expect_denied "$NAME_MESSAGE"
+              CASE=name-server NAME="mcp-eval-foo-$(printf '%.8s' "$RUN_ID")-name-server" expect_denied "$NAME_MESSAGE"
+              CASE=name-suffix NAME="mcp-eval-$(printf '%.8s' "$RUN_ID")-name-suffix-x" expect_denied "$NAME_MESSAGE"
+              UID_MESSAGE="the abevalflow/server-pipeline-run-uid label must be the pipeline-run-uid parameter"
+              CASE=uid-label-missing NO_UID_LABEL=1 expect_denied "$UID_MESSAGE"
+              CASE=uid-label-mismatch UID_LABEL=other expect_denied "$UID_MESSAGE"
+              # A valid name and label value, but not a DNS label.
+              CASE=uid-param-bad PR_UID=a.b expect_denied "pipeline-run-uid must be set once"
+              CASE=uid-param-missing NO_UID_PARAM=1 expect_denied "pipeline-run-uid must be set once"
+              CASE=resolver PIPELINE="  pipelineRef:
+                  resolver: bundles
+                  params:
+                    - {name: bundle, value: quay.io/x/y:1}
+                    - {name: name, value: mcp-eval-runner}
+                    - {name: kind, value: pipeline}" expect_denied "must reference the mcp-eval-runner Pipeline by name only"
+              CASE=bundle PIPELINE="  pipelineRef:
+                  name: mcp-eval-runner
+                  bundle: quay.io/x/y:1" expect_denied "must reference the mcp-eval-runner Pipeline by name only"
+              CASE=taskrunspecs SPEC_EXTRA="  taskRunSpecs:
+                  - pipelineTaskName: evaluate
+                    serviceAccountName: default" expect_denied "must not set podTemplate, taskRunSpecs or status"
+              # I-4: timeouts pipeline, tasks, finally are allowed; validate guard
+              TIMEOUT_MESSAGE="may set timeouts pipeline, tasks and finally"
+              CASE=timeout-4h SPEC_EXTRA="  timeouts:
+                  pipeline: 4h" expect_denied "$TIMEOUT_MESSAGE"
+              CASE=timeout-unknown-key SPEC_EXTRA="  timeouts:
+                  pipeline: 2h
+                  tasks: 1h
+                  unknown: 30m" expect_denied "$TIMEOUT_MESSAGE"
+              CASE=timeout-sum SPEC_EXTRA="  timeouts:
+                  pipeline: 2h
+                  tasks: 1h50m
+                  finally: 20m" expect_denied "$TIMEOUT_MESSAGE"
+              # Accepted: tasks+finally <= pipeline and pipeline <= 3h
+              CASE=timeout-ok
+              ACCEPTED_TIMEOUT="mcp-eval-$(printf '%.8s' "$RUN_ID")-$CASE"
+              SPEC_EXTRA="  timeouts:
+                  pipeline: 3h
+                  tasks: 2h45m
+                  finally: 15m" manifest | kubectl --as="$AS" create -n "$RUNNER_NS" -f - \
+                || fail "timeout-ok: a valid timeouts spec was denied"
+              echo "timeout-ok: accepted as expected"
+              META_MESSAGE="may only have the abevalflow/server and abevalflow/server-pipeline-run-uid labels"
+              CASE=label-extra LABELS_EXTRA="    abevalflow/run: other" expect_denied "$META_MESSAGE"
+              CASE=annotation META_EXTRA="  annotations:
+                  k8s.v1.cni.cncf.io/networks: x" expect_denied "$META_MESSAGE"
+              CASE=finalizer META_EXTRA="  finalizers: [example.com/block]" expect_denied "$META_MESSAGE"
+              CASE=ownerref META_EXTRA="  ownerReferences:
+                  - {apiVersion: v1, kind: ConfigMap, name: x, uid: 00000000-0000-0000-0000-000000000000}" \
+                expect_denied "$META_MESSAGE"
+              CLAIM_MESSAGE="must bind exactly one workspace, data"
+              CASE=datasource WORKSPACES=$(claim 1Gi ReadWriteOnce "" "          dataSource:
+                          kind: PersistentVolumeClaim
+                          name: other
+              ") expect_denied "$CLAIM_MESSAGE"
+              CASE=storage WORKSPACES=$(claim 2Gi ReadWriteOnce) expect_denied "$CLAIM_MESSAGE"
+              CASE=rwx WORKSPACES=$(claim 1Gi ReadWriteMany) expect_denied "$CLAIM_MESSAGE"
+              CASE=claim-annotation WORKSPACES=$(claim 1Gi ReadWriteOnce "        metadata:
+                        annotations:
+                          volume.kubernetes.io/selected-node: x
+              ") expect_denied "$CLAIM_MESSAGE"
+
+              CASE=update
+              if out=$(kubectl --as="$AS" label pipelinerun "$ACCEPTED" -n "$RUNNER_NS" test=update 2>&1); then
+                fail "update: an UPDATE by a server ServiceAccount was accepted"
+              fi
+              echo "$out"
+              grep -qF "server ServiceAccounts may not update runner PipelineRuns" <<< "$out" \
+                || fail "update: denial lacks the update message"
+              echo "update: denied as expected"

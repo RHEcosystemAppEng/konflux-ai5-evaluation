@@ -1,0 +1,197 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: prepare-mcp-eval-run
+  labels:
+    app.kubernetes.io/version: "0.1.0"
+spec:
+  description: >-
+    Prepares an MCP evaluation run in the mcp-eval-runner namespace. Checks
+    that the server namespace belongs to the MCP server, allows this run's MCP
+    evaluators to reach the MCP server, DNS and the owner's OpenAPI endpoints.
+    Runs with the TaskRun's in-cluster ServiceAccount.
+  params:
+    - name: component-name
+      type: string
+      description: >-
+        MCP server name. Must equal the abevalflow/server label of the run
+        namespace. Set as the abevalflow/server label on the NetworkPolicies.
+    - name: server-namespace
+      type: string
+      description: >-
+        Namespace where the MCP server is deployed for this run. Its
+        abevalflow/server label must equal component-name.
+    - name: service-port
+      type: string
+      description: MCP server port the MCP evaluators may connect to.
+    - name: runner-pipeline-run-uid
+      type: string
+      description: >-
+        Run identifier (the runner PipelineRun UID). Names the NetworkPolicies
+        and matches the abevalflow/run label on this run's MCP evaluator pods.
+    - name: server-pipeline-run-uid
+      type: string
+      description: >-
+        UID of the MCP owner's PipelineRun that requested this run. Set as the
+        abevalflow/server-pipeline-run-uid label on the NetworkPolicies, to
+        find them; nothing selects on it.
+    - name: openapi-endpoints
+      type: string
+      default: ""
+      description: >-
+        Comma-separated IPv4:port list of the external addresses the OpenAPI
+        MCP evaluator may reach. Empty means none.
+    - name: dns-namespace
+      type: string
+      default: "openshift-dns"
+      description: Namespace of the cluster DNS resolver (kube-system on the Kind test cluster).
+    - name: dns-port
+      type: string
+      default: "5353"
+      description: DNS endpoint port for UDP and TCP (53 on the Kind test cluster).
+  stepTemplate:
+    image: registry.redhat.io/openshift4/ose-cli:latest
+    env:
+      - name: RUNNER_NAMESPACE
+        value: $(context.taskRun.namespace)
+      - name: SERVER_NAMESPACE
+        value: $(params.server-namespace)
+      - name: RUNNER_PIPELINE_RUN_UID
+        value: $(params.runner-pipeline-run-uid)
+      - name: COMPONENT_NAME
+        value: $(params.component-name)
+      - name: SERVER_PIPELINE_RUN_UID
+        value: $(params.server-pipeline-run-uid)
+      - name: OPENAPI_ENDPOINTS
+        value: $(params.openapi-endpoints)
+  steps:
+    - name: verify-server-namespace
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        echo "=== VERIFY SERVER NAMESPACE ==="
+        fail() {
+          echo "ERROR: $*" >&2
+          exit 1
+        }
+
+        # runner-pipeline-run-uid names NetworkPolicies; it, component-name and
+        # server-pipeline-run-uid are label values: DNS labels, at most 63
+        # characters.
+        DNS_LABEL='^[a-z0-9]([-a-z0-9]*[a-z0-9])?$'
+        for LABEL_PARAM in runner-pipeline-run-uid:"$RUNNER_PIPELINE_RUN_UID" component-name:"$COMPONENT_NAME" \
+          server-pipeline-run-uid:"$SERVER_PIPELINE_RUN_UID"; do
+          VALUE="${LABEL_PARAM#*:}"
+          if [[ ! "$VALUE" =~ $DNS_LABEL ]] || ((${#VALUE} > 63)); then
+            fail "Invalid ${LABEL_PARAM%%:*}: must be a lowercase DNS label of at most 63 characters"
+          fi
+        done
+
+        if ! OWNER=$(oc get namespace "$SERVER_NAMESPACE" -o 'jsonpath={.metadata.labels.abevalflow/server}'); then
+          fail "server namespace $SERVER_NAMESPACE does not exist or cannot be read"
+        fi
+        if [ "$OWNER" != "$COMPONENT_NAME" ]; then
+          fail "server namespace $SERVER_NAMESPACE does not belong to $COMPONENT_NAME"
+        fi
+        echo "Server namespace $SERVER_NAMESPACE belongs to $COMPONENT_NAME"
+
+    - name: apply-network-policies
+      env:
+        - name: SERVICE_PORT
+          value: $(params.service-port)
+        - name: DNS_NAMESPACE
+          value: $(params.dns-namespace)
+        - name: DNS_PORT
+          value: $(params.dns-port)
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        echo "=== APPLY RUN NETWORK POLICIES ==="
+
+        # service-port comes from the MCP owner's request; the DNS parameters
+        # are the maintainers' defaults.
+        if [[ ! "$SERVICE_PORT" =~ ^[0-9]{1,5}$ ]] || ((10#$SERVICE_PORT < 1 || 10#$SERVICE_PORT > 65535)); then
+          echo "ERROR: Invalid service port" >&2
+          exit 1
+        fi
+        SERVICE_PORT=$((10#$SERVICE_PORT))
+
+        POLICIES=$(mktemp)
+        trap 'rm -f "$POLICIES"' EXIT
+        cat <<EOF > "$POLICIES"
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata:
+          name: mcp-eval-${RUNNER_PIPELINE_RUN_UID}-mcp
+          labels:
+            abevalflow/run: "$RUNNER_PIPELINE_RUN_UID"
+            abevalflow/server: "$COMPONENT_NAME"
+            abevalflow/server-pipeline-run-uid: "$SERVER_PIPELINE_RUN_UID"
+        spec:
+          podSelector:
+            matchLabels:
+              abevalflow/run: "$RUNNER_PIPELINE_RUN_UID"
+          policyTypes: [Egress]
+          egress:
+            - to:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: $SERVER_NAMESPACE
+                  podSelector:
+                    matchLabels:
+                      abevalflow/mcp-server: "true"
+              ports:
+                - protocol: TCP
+                  port: $SERVICE_PORT
+            - to:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: $DNS_NAMESPACE
+              ports:
+                - protocol: UDP
+                  port: $DNS_PORT
+                - protocol: TCP
+                  port: $DNS_PORT
+        EOF
+
+        # The owner's OpenAPI endpoints are optional and come from the owner's
+        # request, so they are validated here. An empty list means no policy:
+        # the default-deny policy already blocks the OpenAPI pod.
+        if [ -n "$OPENAPI_ENDPOINTS" ]; then
+          OCTET='(25[0-5]|2[0-4][0-9]|1[0-9]{2}|[1-9]?[0-9])'
+          OPENAPI_RULES="egress:"
+          # One entry per line: commas and newlines separate entries, and an
+          # empty entry fails the pattern below.
+          mapfile -t ENDPOINTS < <(tr ',' '\n' <<< "$OPENAPI_ENDPOINTS")
+          for ENDPOINT in "${ENDPOINTS[@]}"; do
+            ENDPOINT="${ENDPOINT//[[:space:]]/}"
+            PORT="${ENDPOINT##*:}"
+            if [[ ! "$ENDPOINT" =~ ^($OCTET\.){3}$OCTET:[0-9]{1,5}$ ]] || ((10#$PORT < 1 || 10#$PORT > 65535)); then
+              echo "ERROR: openapi-endpoints needs IPv4:port entries, got '$ENDPOINT'" >&2
+              exit 1
+            fi
+            printf -v RULE '\n    - to:\n        - ipBlock:\n            cidr: "%s/32"\n      ports:\n        - protocol: TCP\n          port: %d' "${ENDPOINT%:*}" "$((10#$PORT))"
+            OPENAPI_RULES+="$RULE"
+          done
+          cat <<EOF >> "$POLICIES"
+        ---
+        apiVersion: networking.k8s.io/v1
+        kind: NetworkPolicy
+        metadata:
+          name: mcp-eval-${RUNNER_PIPELINE_RUN_UID}-openapi
+          labels:
+            abevalflow/run: "$RUNNER_PIPELINE_RUN_UID"
+            abevalflow/server: "$COMPONENT_NAME"
+            abevalflow/server-pipeline-run-uid: "$SERVER_PIPELINE_RUN_UID"
+        spec:
+          podSelector:
+            matchLabels:
+              abevalflow/run: "$RUNNER_PIPELINE_RUN_UID"
+              abevalflow/openapi-access: "true"
+          policyTypes: [Egress]
+          $OPENAPI_RULES
+        EOF
+        fi
+
+        oc create -n "$RUNNER_NAMESPACE" -f "$POLICIES"
+        echo "NetworkPolicies for run $RUNNER_PIPELINE_RUN_UID created in $RUNNER_NAMESPACE"

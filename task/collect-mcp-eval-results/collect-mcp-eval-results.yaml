@@ -1,0 +1,123 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: collect-mcp-eval-results
+  labels:
+    app.kubernetes.io/version: "0.1.0"
+spec:
+  description: >-
+    Collects MCP evaluation results and returns them to the server namespace. Runs in the runner
+    Pipeline's finally. If the Pipeline succeeded, returns facts/ and reports/ to the server
+    namespace in the mcp-eval-results ConfigMap. Always deletes this run's MCP evaluator
+    objects from the runner namespace. Fails if either does not succeed. Runs with
+    the TaskRun's in-cluster ServiceAccount.
+  params:
+    - name: server-namespace
+      type: string
+      description: >-
+        Namespace where the MCP server is deployed for this run. Receives the
+        mcp-eval-results ConfigMap. Already validated by prepare-mcp-eval-run.
+    - name: runner-pipeline-run-uid
+      type: string
+      description: >-
+        Run identifier (the runner PipelineRun UID). Only objects labeled
+        abevalflow/run=<runner-pipeline-run-uid> in the runner namespace are deleted.
+    - name: pipeline-status
+      type: string
+      description: >-
+        Status of the runner Pipeline's tasks. Pass $(tasks.status).
+        Results are returned only if it is Succeeded or Completed.
+    - name: component-name
+      type: string
+      description: MCP server name. Set as the abevalflow/server label on mcp-eval-results.
+    - name: server-pipeline-run-uid
+      type: string
+      description: >-
+        UID of the MCP owner's PipelineRun that requested this run. Set as the
+        abevalflow/server-pipeline-run-uid label on mcp-eval-results, to find
+        it; cleanup never selects on it.
+  workspaces:
+    - name: data
+      description: >-
+        Shared run workspace. facts/ and reports/ are returned to the run
+        namespace.
+  stepTemplate:
+    image: registry.redhat.io/openshift4/ose-cli:latest
+    env:
+      - name: RUNNER_NAMESPACE
+        value: $(context.taskRun.namespace)
+      - name: SERVER_NAMESPACE
+        value: $(params.server-namespace)
+      - name: RUNNER_PIPELINE_RUN_UID
+        value: $(params.runner-pipeline-run-uid)
+      - name: PIPELINE_STATUS
+        value: $(params.pipeline-status)
+      - name: COMPONENT_NAME
+        value: $(params.component-name)
+      - name: SERVER_PIPELINE_RUN_UID
+        value: $(params.server-pipeline-run-uid)
+  # The first two steps continue on error, so result return and cleanup
+  # both run. The last step, finally, fails the task if either failed.
+  steps:
+    - name: return-results
+      onError: continue
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        echo "=== RETURN RESULTS ==="
+
+        # A failed run returns nothing. This also covers a run whose
+        # prepare-mcp-eval-run rejected the server namespace.
+        case "$PIPELINE_STATUS" in
+          Succeeded | Completed) ;;
+          *)
+            echo "The run did not succeed ($PIPELINE_STATUS); results are not returned"
+            exit 0
+            ;;
+        esac
+
+        ARCHIVE=$(mktemp)
+        trap 'rm -f "$ARCHIVE"' EXIT
+        # Only facts/ and reports/. A missing directory is skipped.
+        tar --create --gzip --file "$ARCHIVE" --directory "$(workspaces.data.path)" \
+          --ignore-failed-read facts reports
+
+        # Every server namespace is fresh, so an existing mcp-eval-results makes
+        # this fail.
+        {
+          printf 'apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: mcp-eval-results\n'
+          printf '  namespace: %s\n  labels:\n    abevalflow/run: "%s"\n' "$SERVER_NAMESPACE" "$RUNNER_PIPELINE_RUN_UID"
+          printf '    abevalflow/server: "%s"\n' "$COMPONENT_NAME"
+          printf '    abevalflow/server-pipeline-run-uid: "%s"\n' "$SERVER_PIPELINE_RUN_UID"
+          printf 'binaryData:\n  results.tar.gz: '
+          base64 -w0 "$ARCHIVE"
+          printf '\n'
+        } | oc create -f -
+        echo "Returned results in ConfigMap mcp-eval-results in $SERVER_NAMESPACE"
+
+    - name: cleanup
+      onError: continue
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        echo "=== CLEAN UP RUN OBJECTS ==="
+        oc delete jobs,configmaps,networkpolicies -n "$RUNNER_NAMESPACE" \
+          -l "abevalflow/run=$RUNNER_PIPELINE_RUN_UID" --ignore-not-found --wait=false
+        echo "Deleted the objects of run $RUNNER_PIPELINE_RUN_UID in $RUNNER_NAMESPACE"
+
+    - name: finally
+      image: registry.access.redhat.com/ubi9/ubi-minimal:latest
+      script: |
+        #!/usr/bin/env bash
+        failed=0
+        check() {
+          local code
+          code=$(cat "$2" 2>/dev/null || echo unknown)
+          if [ "$code" != 0 ]; then
+            echo "ERROR: step $1 failed (exit code $code); see its log" >&2
+            failed=1
+          fi
+        }
+        check return-results "$(steps.step-return-results.exitCode.path)"
+        check cleanup "$(steps.step-cleanup.exitCode.path)"
+        exit "$failed"

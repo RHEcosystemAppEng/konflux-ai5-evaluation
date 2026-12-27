@@ -1,0 +1,241 @@
+apiVersion: tekton.dev/v1
+kind: Task
+metadata:
+  name: request-mcp-evaluation
+  labels:
+    app.kubernetes.io/version: "0.1.0"
+spec:
+  description: >-
+    Runs the MCP evaluators against the MCP server deployed in the run
+    namespace. Creates a PipelineRun of the maintainer-owned mcp-eval-runner
+    Pipeline on the target cluster, waits for it, and unpacks the facts/ and
+    reports/ it returns into the reports workspace. Fails
+    and prints the log of the failed task if the evaluation fails. Requires the MCP server's
+    kubeconfig from the target cluster maintainers.
+  params:
+    - name: component-name
+      type: string
+      description: >-
+        MCP server name. Must match the name of the server's ServiceAccount on
+        the target cluster; the target cluster rejects the evaluation request
+        otherwise.
+    - name: server-namespace
+      type: string
+      description: Namespace where the MCP server is deployed for this run.
+    - name: pipeline-run-uid
+      type: string
+      description: >-
+        UID of this PipelineRun. Names the evaluation request and labels the
+        evaluation's objects on the target cluster as
+        abevalflow/server-pipeline-run-uid.
+    - name: service-name
+      type: string
+      default: "mcp-server"
+      description: Kubernetes Service name of the MCP server in the server namespace.
+    - name: service-port
+      type: string
+      default: "8080"
+      description: Port of the MCP server Service.
+    - name: mcp-path
+      type: string
+      default: "/mcp"
+      description: HTTP path of the MCP endpoint.
+    - name: mcp-endpoints
+      type: string
+      default: "mcp-endpoints"
+      description: >-
+        MCP owner's endpoint Secret. Its optional openapi-endpoints key lists
+        the external addresses (comma-separated IPv4:port) the OpenAPI MCP
+        evaluator may reach, and its optional openapi-url key is the URL of
+        the OpenAPI spec to check.
+    - name: SOURCE_ARTIFACT
+      type: string
+      description: Trusted Artifact of the MCP server source (the SOURCE_ARTIFACT of the build).
+    - name: image-pull-secret
+      type: string
+      default: "image-pull-secret"
+      description: Name of the Secret with a .dockerconfigjson key that can pull SOURCE_ARTIFACT.
+    - name: has-mcpchecker-label
+      type: string
+      default: "false"
+      description: >-
+        "true" to also run the LLM-driven behavioral MCP evaluator (pass
+        whether the repository has the mcpchecker label), "false" otherwise.
+    - name: runner-namespace
+      type: string
+      default: "mcp-eval-runner"
+      description: Namespace of the MCP evaluation runner on the target cluster.
+    - name: runner-pipeline
+      type: string
+      default: "mcp-eval-runner"
+      description: Name of the MCP evaluation runner Pipeline.
+    - name: poll-interval-seconds
+      type: string
+      default: "15"
+      description: Seconds between checks of the evaluation status.
+    - name: mcp-eval-image
+      type: string
+      default: "quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1"
+      description: >-
+        MCP eval image with the PipelineRun template baked in at
+        /opt/request_mcp_evaluation/templates.
+    - name: pipelinerun-template
+      type: string
+      default: "templates/request-mcp-evaluation-pipelinerun.yaml"
+      description: >-
+        Relative path to the runner PipelineRun template (from task
+        directory). Override with an absolute path if needed.
+  workspaces:
+    - name: reports
+      description: >-
+        Receives the facts/ and reports/ returned by the MCP evaluators.
+    - name: target-kubeconfig
+      description: >-
+        Kubeconfig for the target cluster. Must contain a file named
+        "kubeconfig".
+  stepTemplate:
+    image: registry.redhat.io/openshift4/ose-cli:latest
+    env:
+      - name: KUBECONFIG
+        value: $(workspaces.target-kubeconfig.path)/kubeconfig
+  steps:
+    # The target cluster's admission policy allows only this shape: the runner
+    # Pipeline and ServiceAccount, these parameters, this name, the two labels,
+    # and a fresh volume for the data workspace. It also checks the values'
+    # format and that component-name belongs to the caller.
+    - name: prepare-pipelinerun
+      image: $(params.mcp-eval-image)
+      imagePullPolicy: Always
+      env:
+        - name: TASK_NAME
+          value: $(context.task.name)
+        - name: PIPELINERUN_TEMPLATE
+          value: $(params.pipelinerun-template)
+        - name: COMPONENT_NAME
+          value: $(params.component-name)
+        - name: SERVER_NAMESPACE
+          value: $(params.server-namespace)
+        - name: PIPELINE_RUN_UID
+          value: $(params.pipeline-run-uid)
+        - name: SERVICE_NAME
+          value: $(params.service-name)
+        - name: SERVICE_PORT
+          value: $(params.service-port)
+        - name: MCP_PATH
+          value: $(params.mcp-path)
+        - name: OPENAPI_URL
+          valueFrom:
+            secretKeyRef:
+              name: $(params.mcp-endpoints)
+              key: openapi-url
+              optional: true
+        - name: OPENAPI_ENDPOINTS
+          valueFrom:
+            secretKeyRef:
+              name: $(params.mcp-endpoints)
+              key: openapi-endpoints
+              optional: true
+        - name: SOURCE_ARTIFACT
+          value: $(params.SOURCE_ARTIFACT)
+        - name: IMAGE_PULL_SECRET
+          value: $(params.image-pull-secret)
+        - name: HAS_MCPCHECKER_LABEL
+          value: $(params.has-mcpchecker-label)
+        - name: RUNNER_NAMESPACE
+          value: $(params.runner-namespace)
+        - name: RUNNER_PIPELINE
+          value: $(params.runner-pipeline)
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+
+        # Derive Python module name from task name, as the other tasks do
+        TASK_MODULE="${TASK_NAME//-/_}"
+
+        # shellcheck disable=SC2016  # envsubst variable spec is intentionally single-quoted
+        envsubst '${COMPONENT_NAME} ${SERVER_NAMESPACE} ${PIPELINE_RUN_UID} ${SERVICE_NAME} ${SERVICE_PORT} ${MCP_PATH} ${OPENAPI_URL} ${OPENAPI_ENDPOINTS} ${SOURCE_ARTIFACT} ${IMAGE_PULL_SECRET} ${HAS_MCPCHECKER_LABEL} ${RUNNER_NAMESPACE} ${RUNNER_PIPELINE}' \
+          < "/opt/${TASK_MODULE}/${PIPELINERUN_TEMPLATE}" \
+          > "$(workspaces.reports.path)/request-mcp-evaluation-pipelinerun.yaml"
+
+        echo "Generated PipelineRun manifest:"
+        cat "$(workspaces.reports.path)/request-mcp-evaluation-pipelinerun.yaml"
+    - name: run-pipelinerun
+      env:
+        - name: PIPELINE_RUN_UID
+          value: $(params.pipeline-run-uid)
+        - name: RUNNER_NAMESPACE
+          value: $(params.runner-namespace)
+        - name: POLL_INTERVAL_SECONDS
+          value: $(params.poll-interval-seconds)
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        echo "=== REQUEST MCP EVALUATION ==="
+
+        NAME="mcp-eval-$PIPELINE_RUN_UID"
+        # The target cluster's admission policy rejects a request that is not
+        # allowed; oc prints its reason.
+        oc create -n "$RUNNER_NAMESPACE" -f "$(workspaces.reports.path)/request-mcp-evaluation-pipelinerun.yaml"
+        echo "Created runner PipelineRun $NAME in $RUNNER_NAMESPACE"
+
+        get_field() {
+          oc get pipelinerun "$NAME" -n "$RUNNER_NAMESPACE" -o "jsonpath={$1}"
+        }
+
+        # Prints the log tail of every failed task of the runner PipelineRun.
+        # The runner PipelineRun's own TaskRuns are read by name, from its
+        # childReferences, because listing is not allowed.
+        print_failed_task_logs() {
+          local taskruns taskrun info status task pod
+          if ! taskruns=$(get_field '.status.childReferences[?(@.kind=="TaskRun")].name'); then
+            echo "WARNING: cannot read the tasks of runner PipelineRun $NAME" >&2
+            return 0
+          fi
+          for taskrun in $taskruns; do
+            if ! info=$(oc get taskrun "$taskrun" -n "$RUNNER_NAMESPACE" -o \
+              'jsonpath={.status.conditions[?(@.type=="Succeeded")].status}|{.metadata.labels.tekton\.dev/pipelineTask}|{.status.podName}'); then
+              echo "WARNING: cannot read TaskRun $taskrun" >&2
+              continue
+            fi
+            IFS='|' read -r status task pod <<< "$info"
+            [ "$status" = "False" ] || continue
+            echo "=== Failed task ${task:-$taskrun}: last 50 log lines ===" >&2
+            if [ -z "$pod" ] || ! oc logs "$pod" -n "$RUNNER_NAMESPACE" --all-containers --tail=50 >&2; then
+              echo "WARNING: log of task ${task:-$taskrun} is unavailable" >&2
+            fi
+          done
+        }
+
+        # Poll with get: oc wait needs list and watch on PipelineRuns, which
+        # would let an owner list other owners' runs. Waiting for condition
+        # Succeeded would hang when the run fails. The runner PipelineRun has
+        # its own timeouts, so it always ends.
+        while true; do
+          if ! STATE=$(get_field '.status.conditions[?(@.type=="Succeeded")].status'); then
+            echo "WARNING: cannot read runner PipelineRun $NAME; retrying"
+            STATE=""
+          fi
+          if [ "$STATE" = "False" ]; then
+            MESSAGE=$(get_field '.status.conditions[?(@.type=="Succeeded")].message' || true)
+            echo "ERROR: MCP evaluation failed: ${MESSAGE:-no message}" >&2
+            print_failed_task_logs
+            exit 1
+          fi
+          [ "$STATE" = "True" ] && break
+          echo "Waiting for runner PipelineRun $NAME (status: ${STATE:-pending})"
+          sleep "$POLL_INTERVAL_SECONDS"
+        done
+    # Runs only if run-pipelinerun succeeded: the runner returns facts/ and
+    # reports/ in this ConfigMap when the run succeeds.
+    - name: unpack-results
+      env:
+        - name: SERVER_NAMESPACE
+          value: $(params.server-namespace)
+        - name: REPORTS_DIR
+          value: $(workspaces.reports.path)
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        oc get configmap mcp-eval-results -n "$SERVER_NAMESPACE" \
+          -o 'jsonpath={.binaryData.results\.tar\.gz}' | base64 -d | tar -xzC "$REPORTS_DIR"
+        echo "Unpacked the MCP evaluation results into the reports workspace"

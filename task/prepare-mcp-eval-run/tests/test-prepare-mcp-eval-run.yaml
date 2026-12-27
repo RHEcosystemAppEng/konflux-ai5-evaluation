@@ -1,0 +1,139 @@
+# Tests prepare-mcp-eval-run with the TaskRun's in-cluster ServiceAccount.
+# The test namespace plays the runner namespace; pre-apply-task-hook.sh
+# creates mcp-eval-owned-x (abevalflow/server=foo) and mcp-eval-foreign-x
+# (abevalflow/server=bar).
+#   owned:   succeeds and applies the mcp and openapi run NetworkPolicies,
+#            labeled with the run and both server labels.
+#   foreign: fails with "does not belong to foo".
+#   bad-openapi: fails on an openapi-endpoints entry that is not IPv4:port.
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: test-prepare-mcp-eval-run
+spec:
+  workspaces:
+    - name: tests-workspace
+      description: The workspace provided by the test runner script.
+  tasks:
+    - name: run-owned
+      taskRef:
+        name: prepare-mcp-eval-run
+      params:
+        - name: component-name
+          value: foo
+        - name: server-namespace
+          value: mcp-eval-owned-x
+        - name: service-port
+          value: "8080"
+        - name: runner-pipeline-run-uid
+          value: $(context.pipelineRun.uid)
+        - name: server-pipeline-run-uid
+          value: konflux-$(context.pipelineRun.uid)
+        - name: openapi-endpoints
+          value: "10.0.0.5:8443, 10.0.0.6:443"
+        # Kind cluster DNS
+        - name: dns-namespace
+          value: kube-system
+        - name: dns-port
+          value: "53"
+
+    - name: verify-owned
+      runAfter:
+        - run-owned
+      params:
+        - name: runner-pipeline-run-uid
+          value: $(context.pipelineRun.uid)
+      taskSpec:
+        params:
+          - name: runner-pipeline-run-uid
+            type: string
+        steps:
+          - name: check
+            image: registry.redhat.io/openshift4/ose-cli:latest
+            env:
+              - name: RUNNER_PIPELINE_RUN_UID
+                value: $(params.runner-pipeline-run-uid)
+              - name: NAMESPACE
+                value: $(context.pipelineRun.namespace)
+            script: |
+              #!/usr/bin/env bash
+              set -euo pipefail
+              fail() { echo "FAIL: $*"; exit 1; }
+
+              EXPECTED=$(printf 'networkpolicy.networking.k8s.io/mcp-eval-%s-%s\n' \
+                "$RUNNER_PIPELINE_RUN_UID" mcp "$RUNNER_PIPELINE_RUN_UID" openapi)
+              ACTUAL=$(oc get networkpolicy -n "$NAMESPACE" -l "abevalflow/run=$RUNNER_PIPELINE_RUN_UID" -o name | sort)
+              [ "$ACTUAL" = "$EXPECTED" ] || fail "unexpected NetworkPolicies: $ACTUAL"
+              LABELED=$(oc get networkpolicy -n "$NAMESPACE" \
+                -l "abevalflow/server=foo,abevalflow/server-pipeline-run-uid=konflux-$RUNNER_PIPELINE_RUN_UID" -o name | sort)
+              [ "$LABELED" = "$EXPECTED" ] || fail "NetworkPolicies lack the server labels: $LABELED"
+
+              OPENAPI=$(oc get networkpolicy "mcp-eval-$RUNNER_PIPELINE_RUN_UID-openapi" -n "$NAMESPACE" \
+                -o 'jsonpath={.spec.podSelector.matchLabels.abevalflow/openapi-access} {.spec.egress[*].to[*].ipBlock.cidr}')
+              [ "$OPENAPI" = "true 10.0.0.5/32 10.0.0.6/32" ] || fail "unexpected openapi policy: $OPENAPI"
+              MCP_NS=$(oc get networkpolicy "mcp-eval-$RUNNER_PIPELINE_RUN_UID-mcp" -n "$NAMESPACE" \
+                -o 'jsonpath={.spec.egress[0].to[0].namespaceSelector.matchLabels.kubernetes\.io/metadata\.name}')
+              [ "$MCP_NS" = "mcp-eval-owned-x" ] || fail "unexpected mcp policy namespace: $MCP_NS"
+
+              oc delete networkpolicy -n "$NAMESPACE" -l "abevalflow/run=$RUNNER_PIPELINE_RUN_UID"
+              echo "owned case passed"
+
+    - name: verify-rejected
+      runAfter:
+        - verify-owned
+      taskSpec:
+        steps:
+          - name: run-cases
+            image: bitnami/kubectl:latest
+            env:
+              - name: NAMESPACE
+                value: $(context.pipelineRun.namespace)
+              - name: RUNNER_PIPELINE_RUN_UID
+                value: $(context.pipelineRun.uid)
+            script: |
+              #!/bin/bash
+              set -euo pipefail
+              fail() { echo "FAIL: $*"; exit 1; }
+
+              # Starts a prepare-mcp-eval-run TaskRun, waits for it, and
+              # checks it failed with the expected message in its log.
+              expect_failure() {
+                local case="$1" server_namespace="$2" message="$3" openapi="${4:-}"
+                local taskrun status pod deadline=$((SECONDS + 300))
+                taskrun=$(kubectl create -n "$NAMESPACE" -o name -f - <<EOF
+              apiVersion: tekton.dev/v1
+              kind: TaskRun
+              metadata:
+                generateName: prepare-mcp-eval-run-$case-
+              spec:
+                serviceAccountName: appstudio-pipeline
+                taskRef:
+                  name: prepare-mcp-eval-run
+                params:
+                  - {name: component-name, value: foo}
+                  - {name: server-namespace, value: $server_namespace}
+                  - {name: service-port, value: "8080"}
+                  - {name: runner-pipeline-run-uid, value: $RUNNER_PIPELINE_RUN_UID-$case}
+                  - {name: server-pipeline-run-uid, value: konflux-$RUNNER_PIPELINE_RUN_UID}
+                  - {name: openapi-endpoints, value: "$openapi"}
+              EOF
+                )
+                echo "$case: started $taskrun"
+                while true; do
+                  status=$(kubectl get "$taskrun" -n "$NAMESPACE" -o 'jsonpath={.status.conditions[0].status}')
+                  [ -n "$status" ] && [ "$status" != "Unknown" ] && break
+                  [ $SECONDS -lt $deadline ] || fail "$case: $taskrun did not finish"
+                  sleep 5
+                done
+                [ "$status" = "False" ] || fail "$case: $taskrun succeeded but should fail"
+                pod=$(kubectl get "$taskrun" -n "$NAMESPACE" -o 'jsonpath={.status.podName}')
+                kubectl logs "$pod" -n "$NAMESPACE" --all-containers | tee "/tmp/$case.log"
+                grep -qF "$message" "/tmp/$case.log" || fail "$case: log lacks '$message'"
+                if kubectl get networkpolicy -n "$NAMESPACE" -l "abevalflow/run=$RUNNER_PIPELINE_RUN_UID-$case" -o name | grep -q .; then
+                  fail "$case: NetworkPolicies were applied for a rejected run"
+                fi
+                echo "$case: failed as expected"
+              }
+
+              expect_failure foreign mcp-eval-foreign-x "does not belong to foo"
+              expect_failure bad-openapi mcp-eval-owned-x "needs IPv4:port entries" "10.0.0.5:8443,example.com:443"

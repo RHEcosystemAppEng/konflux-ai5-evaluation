@@ -1,0 +1,37 @@
+apiVersion: tekton.dev/v1
+kind: PipelineRun
+metadata:
+  name: "mcp-eval-${PIPELINE_RUN_UID}"
+  namespace: "${RUNNER_NAMESPACE}"
+  labels:
+    abevalflow/server: "${COMPONENT_NAME}"
+    abevalflow/server-pipeline-run-uid: "${PIPELINE_RUN_UID}"
+spec:
+  pipelineRef:
+    name: "${RUNNER_PIPELINE}"
+  taskRunTemplate:
+    serviceAccountName: mcp-eval-runner-sa
+  timeouts:
+    pipeline: 3h
+    tasks: 2h45m
+    finally: 15m
+  params:
+    - {name: component-name, value: "${COMPONENT_NAME}"}
+    - {name: server-namespace, value: "${SERVER_NAMESPACE}"}
+    - {name: pipeline-run-uid, value: "${PIPELINE_RUN_UID}"}
+    - {name: service-name, value: "${SERVICE_NAME}"}
+    - {name: service-port, value: "${SERVICE_PORT}"}
+    - {name: mcp-path, value: "${MCP_PATH}"}
+    - {name: openapi-url, value: "${OPENAPI_URL}"}
+    - {name: openapi-endpoints, value: "${OPENAPI_ENDPOINTS}"}
+    - {name: source-artifact, value: "${SOURCE_ARTIFACT}"}
+    - {name: image-pull-secret, value: "${IMAGE_PULL_SECRET}"}
+    - {name: run-behavioral, value: "${HAS_MCPCHECKER_LABEL}"}
+  workspaces:
+    - name: data
+      volumeClaimTemplate:
+        spec:
+          accessModes: [ReadWriteOnce]
+          resources:
+            requests:
+              storage: 1Gi

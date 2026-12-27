@@ -1,0 +1,294 @@
+# Tests collect-mcp-eval-results with the TaskRun's in-cluster ServiceAccount.
+# The test namespace plays the runner namespace; pre-apply-task-hook.sh
+# creates the server namespace mcp-eval-collect-x, removes mcp-eval-collect-gone-x,
+# and creates Jobs, ConfigMaps and NetworkPolicies of runs "a", "b" and
+# "too-large".
+#   success:        facts/a.json and reports/b.json come back in
+#                   mcp-eval-results, labeled with the run and both server
+#                   labels; other workspace files do not.
+#   scoped-cleanup: runner-pipeline-run-uid=a deletes only the "a" objects, although the "b"
+#                   objects carry the same server labels. Run with
+#                   pipeline-status=Failed, so no results are written.
+#   too-large:      2 MiB of random reports are rejected by Kubernetes ("Too long"), and
+#                   the run's objects are still deleted, and the TaskRun
+#                   fails.
+#   failed-run:     with pipeline-status=Failed, no mcp-eval-results is
+#                   written, and the TaskRun still succeeds.
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: test-collect-mcp-eval-results
+spec:
+  workspaces:
+    - name: tests-workspace
+      description: The workspace provided by the test runner script.
+  tasks:
+    - name: seed-success
+      workspaces:
+        - name: data
+          workspace: tests-workspace
+          subPath: success
+      taskSpec:
+        workspaces:
+          - name: data
+        steps:
+          - name: seed
+            image: registry.access.redhat.com/ubi9/ubi-minimal:latest
+            script: |
+              #!/bin/bash
+              set -euo pipefail
+              cd "$(workspaces.data.path)"
+              mkdir -p facts reports
+              echo '{"a": 1}' > facts/a.json
+              echo '{"b": 2}' > reports/b.json
+              echo 'not a result' > other.txt
+
+    - name: run-success
+      runAfter:
+        - seed-success
+      taskRef:
+        name: collect-mcp-eval-results
+      params:
+        - name: server-namespace
+          value: mcp-eval-collect-x
+        - name: runner-pipeline-run-uid
+          value: $(context.pipelineRun.uid)
+        - name: pipeline-status
+          value: Succeeded
+        - name: component-name
+          value: foo
+        - name: server-pipeline-run-uid
+          value: konflux-$(context.pipelineRun.uid)
+      workspaces:
+        - name: data
+          workspace: tests-workspace
+          subPath: success
+
+    - name: verify-success
+      runAfter:
+        - run-success
+      params:
+        - name: runner-pipeline-run-uid
+          value: $(context.pipelineRun.uid)
+      workspaces:
+        - name: data
+          workspace: tests-workspace
+          subPath: success
+      taskSpec:
+        params:
+          - name: runner-pipeline-run-uid
+            type: string
+        workspaces:
+          - name: data
+        steps:
+          - name: check
+            image: registry.redhat.io/openshift4/ose-cli:latest
+            env:
+              - name: RUNNER_PIPELINE_RUN_UID
+                value: $(params.runner-pipeline-run-uid)
+            script: |
+              #!/usr/bin/env bash
+              set -euo pipefail
+              fail() { echo "FAIL: $*"; exit 1; }
+
+              LABELS=$(oc get configmap mcp-eval-results -n mcp-eval-collect-x \
+                -o 'jsonpath={.metadata.labels.abevalflow/run} {.metadata.labels.abevalflow/server} {.metadata.labels.abevalflow/server-pipeline-run-uid}')
+              [ "$LABELS" = "$RUNNER_PIPELINE_RUN_UID foo konflux-$RUNNER_PIPELINE_RUN_UID" ] || fail "unexpected mcp-eval-results labels: $LABELS"
+              MEMBERS=$(oc get configmap mcp-eval-results -n mcp-eval-collect-x \
+                -o 'jsonpath={.binaryData.results\.tar\.gz}' | base64 --decode | tar -tzf - | sort)
+              FILES=$(printf '%s\n' "$MEMBERS" | grep -v '/$')
+              [ "$FILES" = "$(printf 'facts/a.json\nreports/b.json')" ] || fail "unexpected files: $FILES"
+              if grep -qv -e '^facts/' -e '^reports/' <<< "$MEMBERS"; then
+                fail "archive has members outside facts/ and reports/: $MEMBERS"
+              fi
+              echo "success case passed"
+
+    - name: run-cleanup
+      runAfter:
+        - verify-success
+      taskRef:
+        name: collect-mcp-eval-results
+      params:
+        - name: server-namespace
+          value: mcp-eval-collect-gone-x
+        - name: runner-pipeline-run-uid
+          value: a
+        - name: pipeline-status
+          value: Failed
+        - name: component-name
+          value: foo
+        - name: server-pipeline-run-uid
+          value: shared-konflux-uid
+      workspaces:
+        - name: data
+          workspace: tests-workspace
+          subPath: cleanup
+
+    - name: verify-cleanup
+      runAfter:
+        - run-cleanup
+      taskSpec:
+        steps:
+          - name: check
+            image: bitnami/kubectl:latest
+            env:
+              - name: NAMESPACE
+                value: $(context.pipelineRun.namespace)
+            script: |
+              #!/bin/bash
+              set -euo pipefail
+              fail() { echo "FAIL: $*"; exit 1; }
+              KINDS=jobs,configmaps,networkpolicies
+              LEFT_A=$(kubectl get "$KINDS" -n "$NAMESPACE" -l abevalflow/run=a -o name)
+              [ -z "$LEFT_A" ] || fail "objects of run a remain: $LEFT_A"
+              LEFT_B=$(kubectl get "$KINDS" -n "$NAMESPACE" -l abevalflow/run=b -o name | wc -l)
+              [ "$LEFT_B" -eq 3 ] || fail "expected 3 objects of run b, found $LEFT_B"
+              echo "scoped-cleanup case passed"
+
+    - name: verify-too-large
+      runAfter:
+        - verify-cleanup
+      taskSpec:
+        steps:
+          - name: run-case
+            image: bitnami/kubectl:latest
+            env:
+              - name: NAMESPACE
+                value: $(context.pipelineRun.namespace)
+            script: |
+              #!/bin/bash
+              set -euo pipefail
+              fail() { echo "FAIL: $*"; exit 1; }
+
+              # Starts a TaskRun on the collect-too-large-data PVC and prints
+              # its final Succeeded status.
+              run_taskrun() {
+                local taskrun status deadline=$((SECONDS + 300))
+                taskrun=$(kubectl create -n "$NAMESPACE" -o name -f -)
+                while true; do
+                  status=$(kubectl get "$taskrun" -n "$NAMESPACE" -o 'jsonpath={.status.conditions[0].status}')
+                  [ -n "$status" ] && [ "$status" != "Unknown" ] && break
+                  [ $SECONDS -lt $deadline ] || fail "$taskrun did not finish"
+                  sleep 5
+                done
+                echo "$taskrun $status"
+              }
+
+              read -r SEED SEED_STATUS < <(run_taskrun <<EOF
+              apiVersion: tekton.dev/v1
+              kind: TaskRun
+              metadata:
+                generateName: collect-too-large-seed-
+              spec:
+                serviceAccountName: appstudio-pipeline
+                workspaces:
+                  - name: data
+                    persistentVolumeClaim:
+                      claimName: collect-too-large-data
+                taskSpec:
+                  workspaces:
+                    - name: data
+                  steps:
+                    - name: seed
+                      image: registry.access.redhat.com/ubi9/ubi-minimal:latest
+                      script: |
+                        #!/bin/bash
+                        set -euo pipefail
+                        cd /workspace/data
+                        rm -rf facts reports
+                        mkdir -p reports
+                        head -c 2097152 /dev/urandom > reports/big.bin
+              EOF
+              )
+              [ "$SEED_STATUS" = "True" ] || fail "seed $SEED failed"
+
+              read -r FINISH FINISH_STATUS < <(run_taskrun <<EOF
+              apiVersion: tekton.dev/v1
+              kind: TaskRun
+              metadata:
+                generateName: collect-too-large-
+              spec:
+                serviceAccountName: appstudio-pipeline
+                taskRef:
+                  name: collect-mcp-eval-results
+                params:
+                  - {name: server-namespace, value: mcp-eval-collect-x}
+                  - {name: runner-pipeline-run-uid, value: too-large}
+                  - {name: pipeline-status, value: Succeeded}
+                  - {name: component-name, value: foo}
+                  - {name: server-pipeline-run-uid, value: too-large-uid}
+                workspaces:
+                  - name: data
+                    persistentVolumeClaim:
+                      claimName: collect-too-large-data
+              EOF
+              )
+              # return-results fails, cleanup still runs, and the finally step fails the task.
+              [ "$FINISH_STATUS" = "False" ] || fail "$FINISH should have failed"
+              POD=$(kubectl get "$FINISH" -n "$NAMESPACE" -o 'jsonpath={.status.podName}')
+              kubectl logs "$POD" -n "$NAMESPACE" --all-containers | tee /tmp/too-large.log
+              grep -q "Too long: must have at most 1048576 bytes" /tmp/too-large.log \
+                || fail "log lacks the Kubernetes size limit message"
+              LEFT=$(kubectl get jobs,configmaps,networkpolicies -n "$NAMESPACE" -l abevalflow/run=too-large -o name)
+              [ -z "$LEFT" ] || fail "objects of run too-large remain: $LEFT"
+              echo "too-large case passed"
+
+    # A failed run must not write mcp-eval-results.
+    - name: seed-foreign
+      runAfter:
+        - verify-too-large
+      workspaces:
+        - name: data
+          workspace: tests-workspace
+          subPath: foreign
+      taskSpec:
+        workspaces:
+          - name: data
+        steps:
+          - name: seed
+            image: registry.access.redhat.com/ubi9/ubi-minimal:latest
+            script: |
+              #!/bin/bash
+              set -euo pipefail
+              cd "$(workspaces.data.path)"
+              mkdir -p facts reports
+              echo '{"a": 1}' > facts/a.json
+              echo '{"b": 2}' > reports/b.json
+
+    - name: run-foreign
+      runAfter:
+        - seed-foreign
+      taskRef:
+        name: collect-mcp-eval-results
+      params:
+        - name: server-namespace
+          value: mcp-eval-collect-foreign-x
+        - name: runner-pipeline-run-uid
+          value: $(context.pipelineRun.uid)-foreign
+        - name: pipeline-status
+          value: Failed
+        - name: component-name
+          value: foo
+        - name: server-pipeline-run-uid
+          value: foreign-uid
+      workspaces:
+        - name: data
+          workspace: tests-workspace
+          subPath: foreign
+
+    - name: verify-foreign
+      runAfter:
+        - run-foreign
+      taskSpec:
+        steps:
+          - name: check
+            image: bitnami/kubectl:latest
+            script: |
+              #!/bin/bash
+              set -euo pipefail
+              fail() { echo "FAIL: $*"; exit 1; }
+              # A failed run must not write mcp-eval-results.
+              CM=$(kubectl get configmap mcp-eval-results -n mcp-eval-collect-foreign-x \
+                -o name --ignore-not-found)
+              [ -z "$CM" ] || fail "mcp-eval-results was written for a failed run"
+              echo "failed-run case passed"
