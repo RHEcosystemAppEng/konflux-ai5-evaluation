@@ -106,6 +106,10 @@ spec:
 
         # Derive Python module name from task name and export for envsubst
         export TASK_MODULE="${TASK_NAME//-/_}"
+        if [[ ! "$JOB_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
+          echo "job-timeout must be a positive integer" >&2
+          exit 1
+        fi
 
         _ID="${PIPELINE_RUN_ID:-$TASK_RUN_UID}"
         RUN_ID=$(printf '%s' "$_ID" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g' | cut -c1-40)

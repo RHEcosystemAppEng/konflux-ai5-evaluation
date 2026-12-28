@@ -53,7 +53,7 @@ spec:
     - name: ca-secret
       type: string
       default: mcp-eval-db-ca
-      description: Target-cluster Secret with ca.crt for the DB Route. An empty name uses system trust.
+      description: Name of the optional target-cluster CA Secret for the DB Route. The tunnel uses system trust if ca.crt is unavailable.
     - name: secrets-namespace
       type: string
       default: "mcp-eval-secrets"
@@ -62,6 +62,10 @@ spec:
       type: string
       default: "300"
       description: Timeout in seconds for the writer Job.
+    - name: job-template
+      type: string
+      default: "templates/publish-to-db-job.yaml"
+      description: Path to the Job template relative to the Task directory in the image.
   workspaces:
     - name: reports
       description: Workspace containing the phase summaries and facts.
@@ -69,8 +73,6 @@ spec:
       description: Target cluster credentials in a file named kubeconfig.
   stepTemplate:
     env:
-      - name: JOB_FILES_DIR
-        value: $(workspaces.reports.path)/publish-to-db-$(context.taskRun.uid)
       - name: FACTS_DIR
         value: $(workspaces.reports.path)/$(params.facts-dir)
       - name: DATABASE_SECRET
@@ -113,20 +115,17 @@ spec:
 
         database_route=$("${target[@]}" get secret "$DATABASE_SECRET" -o jsonpath='{.data.database-tls-route-host}')
         if [ -n "$database_route" ] && [ -n "$CA_SECRET" ]; then
-          ca_namespace="$NAMESPACE"
-          if ! "${target[@]}" get secret "$CA_SECRET" >/dev/null 2>&1; then
-            ca_namespace="$SECRETS_NAMESPACE"
-          fi
-          key_data=$(oc -n "$ca_namespace" get secret "$CA_SECRET" -o jsonpath='{.data.ca\.crt}')
-          if [ -z "$key_data" ]; then
-            echo "Secret $ca_namespace/$CA_SECRET is missing ca.crt" >&2
+          if "${target[@]}" get secret "$CA_SECRET" >/dev/null 2>&1; then
+            echo "Secret '$CA_SECRET' already present in $NAMESPACE"
+          elif ca_resource=$("${source[@]}" get secret "$CA_SECRET" --ignore-not-found -o name) && [ -z "$ca_resource" ]; then
+            echo "WARNING: Optional secret '$CA_SECRET' not found in '$SECRETS_NAMESPACE', skipping" >&2
+          elif ! "${source[@]}" get secret "$CA_SECRET" -o yaml \
+            | sed '/^\s*namespace:/d; /^\s*uid:/d; /^\s*resourceVersion:/d; /^\s*creationTimestamp:/d' \
+            | "${target[@]}" apply -f - 2>&1; then
+            echo "ERROR: Failed to copy secret '$CA_SECRET' from '$SECRETS_NAMESPACE'. Task cannot proceed." >&2
             exit 1
-          fi
-          unset key_data
-          if [ "$ca_namespace" != "$NAMESPACE" ]; then
-            "${source[@]}" get secret "$CA_SECRET" -o yaml \
-              | sed '/^\s*namespace:/d; /^\s*uid:/d; /^\s*resourceVersion:/d; /^\s*creationTimestamp:/d' \
-              | "${target[@]}" apply -f -
+          else
+            echo "Copied secret '$CA_SECRET' from $SECRETS_NAMESPACE into $NAMESPACE"
           fi
         fi
 
@@ -148,6 +147,8 @@ spec:
           value: $(params.mcp-eval-image)
         - name: JOB_TIMEOUT
           value: $(params.job-timeout)
+        - name: JOB_TEMPLATE
+          value: $(params.job-template)
         - name: SCORECARD_CONFIG
           value: $(params.scorecard-config)
         - name: REPORT_SCHEMA
@@ -173,7 +174,6 @@ spec:
           "$PIPELINE_RUN_ID" "$TASK_RUN_NAMESPACE")
         read -r STARTED_AT PIPELINE_RUN_UID <<< "$pipeline_metadata"
         REPORT_SCHEMA_PATH="/opt/schemas/$REPORT_SCHEMA"
-        CA_SECRET="${CA_SECRET:-$JOB_NAME-ca}"
         FACTS_PATH=/mnt/facts
         if [ ! -d "$FACTS_DIR" ]; then
           FACTS_PATH=/mnt/facts/absent
@@ -190,10 +190,9 @@ spec:
           substitutions+=" \${JOB_ENV_$name}"
         done
 
-        mkdir -p "$JOB_FILES_DIR"
         envsubst "$substitutions" \
-          < "/opt/${TASK_MODULE}/templates/publish-to-db-job.yaml" \
-          > "$JOB_FILES_DIR/job.yaml"
+          < "/opt/${TASK_MODULE}/${JOB_TEMPLATE}" \
+          > "$(workspaces.reports.path)/publish-to-db-job.yaml"
 
     - name: run-writer-job
       image: registry.redhat.io/openshift4/ose-cli:latest
@@ -219,7 +218,7 @@ spec:
           "${target[@]}" create configmap "$JOB_NAME-facts" --from-file="$FACTS_DIR"
         fi
 
-        oc apply -f "$JOB_FILES_DIR/job.yaml" --namespace="$NAMESPACE"
+        oc apply -f "$(workspaces.reports.path)/publish-to-db-job.yaml" --namespace="$NAMESPACE"
 
         DEADLINE=$((SECONDS + JOB_TIMEOUT))
         while true; do

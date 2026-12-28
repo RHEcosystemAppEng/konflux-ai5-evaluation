@@ -54,9 +54,10 @@ fact. If `publish-to-compass` ran in dry-run mode, the fact stayed local.
 | pipeline-run-id | Name of the evaluation PipelineRun | | true |
 | namespace-name | Ephemeral namespace for the writer Job on the target cluster | | true |
 | database-secret | Target-cluster Secret containing the database connection | `mcp-eval-db` | false |
-| ca-secret | Target-cluster Secret containing the DB Route certificate or issuing CA. Use an empty name for system trust. | `mcp-eval-db-ca` | false |
+| ca-secret | Name of the optional target-cluster Secret containing the DB Route certificate or issuing CA. The tunnel uses system trust if `ca.crt` is unavailable. | `mcp-eval-db-ca` | false |
 | secrets-namespace | Namespace containing the database and CA Secrets on the target cluster | `mcp-eval-secrets` | false |
 | job-timeout | Timeout in seconds for the writer Job | `300` | false |
+| job-template | Path to the Job template relative to the Task directory in the image | `templates/publish-to-db-job.yaml` | false |
 
 ## Results
 
