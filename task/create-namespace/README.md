@@ -28,6 +28,7 @@ and mount it as the `target-kubeconfig` workspace.
 | llm-agent-secret | Maintainer's LLM agent Secret on the target cluster. Empty skips the lookup. | `mcp-eval-llm-agent` | false |
 | llm-judge-secret | Maintainer's LLM judge Secret on the target cluster. Empty skips the lookup. | `mcp-eval-llm-judge` | false |
 | compass-secret | Maintainer's Compass Secret on the target cluster. Empty skips the lookup. | `mcp-eval-compass` | false |
+| database-secret | Maintainer's DB Secret on the target cluster. Set when using `publish-to-db`. | empty | false |
 | secrets-namespace | Namespace containing the maintainer Secrets on the target cluster | `mcp-eval-secrets` | false |
 | service-port | MCP server port the MCP evaluators may connect to; match deploy-mcp | `8080` | false |
 | dns-namespace | Namespace of the cluster DNS resolver | `openshift-dns` | false |
@@ -58,6 +59,12 @@ evaluation needs:
 | Conformance evaluator (`mcp-conformance-eval`) | The MCP server port and your declared OpenAPI endpoints |
 | Behavioral evaluator (`mcp-behavioral-eval`) | The MCP server port and the LLM endpoints |
 | Compass publisher (`publish-to-compass`) | The Compass endpoints |
+| DB writer (`publish-to-db`) | Declared database endpoints |
+
+When using `publish-to-db`, pass its `database-secret` and `secrets-namespace`
+values to this Task. The target credentials need `get` access to that Secret.
+It must declare `egress-endpoints` for the DB writer. A configured DB Secret
+with no endpoints fails before namespace creation.
 
 Chart pods can connect to each other on any port. Besides that, incoming
 connections are allowed only from the MCP evaluators in the same namespace to
@@ -87,7 +94,8 @@ Limitations:
 
 For local testing, install the updated Task YAML directly. Before bundle-based
 use, the normal release process must publish the revised bundles and refresh
-the digest pins in the usage examples.
+the digest pins in the usage examples. The pinned bundle in the example below
+predates the `database-secret` parameter.
 
 ```yaml
 - name: create-namespace

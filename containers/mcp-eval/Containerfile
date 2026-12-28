@@ -34,6 +34,8 @@ ARG SEMGREP_VERSION=1.179.0
 ARG LICENSEE_VERSION=9.18.0
 ARG PYDANTIC_VERSION=2.13.5
 ARG HTTPX_VERSION=0.28.1
+ARG SQLALCHEMY_VERSION=2.1.6
+ARG PSYCOPG_VERSION=3.3.6
 
 USER 0
 
@@ -67,14 +69,19 @@ COPY task/mcp-behavioral-eval/templates   /opt/mcp_behavioral_eval/templates
 # generate-compass-facts → generate_compass_facts
 COPY task/generate-compass-facts/__init__.py /opt/generate_compass_facts/__init__.py
 COPY task/generate-compass-facts/scripts     /opt/generate_compass_facts/scripts
-COPY task/generate-compass-facts/schemas     /opt/generate_compass_facts/schemas
-COPY task/generate-compass-facts/config      /opt/generate_compass_facts/config
 
 # publish-to-compass → publish_to_compass
 COPY task/publish-to-compass/__init__.py /opt/publish_to_compass/__init__.py
 COPY task/publish-to-compass/scripts     /opt/publish_to_compass/scripts
-COPY task/publish-to-compass/schemas     /opt/publish_to_compass/schemas
 COPY task/publish-to-compass/templates   /opt/publish_to_compass/templates
+
+# publish-to-db writer
+COPY task/publish-to-db/scripts /opt/publish_to_db/scripts
+COPY task/publish-to-db/templates /opt/publish_to_db/templates
+
+# Shared MCP evaluation schemas and configuration
+COPY schemas/mcp_eval_report_schema.json schemas/compass_fact_schema.json /opt/schemas/
+COPY config/scorecard.yaml /opt/config/
 
 # /opt for task packages, /opt/agent-eval-harness for abevalflow (from base image)
 ENV PYTHONPATH=/opt:/opt/agent-eval-harness
@@ -98,6 +105,8 @@ RUN curl -fsSL "https://get.helm.sh/helm-v${HELM_VERSION}-linux-amd64.tar.gz" -o
       "semgrep==${SEMGREP_VERSION}" \
       "pydantic==${PYDANTIC_VERSION}" \
       "httpx==${HTTPX_VERSION}" \
+      "sqlalchemy==${SQLALCHEMY_VERSION}" \
+      "psycopg[binary]==${PSYCOPG_VERSION}" \
  && dnf install -y ruby ruby-devel gcc gcc-c++ make cmake pkgconf-pkg-config openssl-devel \
  && gem install licensee -v "${LICENSEE_VERSION}" \
  && dnf remove -y ruby-devel gcc gcc-c++ make cmake pkgconf-pkg-config openssl-devel \

@@ -20,3 +20,4 @@
   DNS, the declared backend, OpenAPI, LLM and Compass endpoints, traffic
   between the chart pods, and connections from the MCP evaluators to the MCP
   server.
+- Opt-in egress for the DB writer Job using the database Secret's declared endpoints.

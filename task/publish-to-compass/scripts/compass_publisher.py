@@ -5,12 +5,14 @@ Reads fact files from a directory, validates them, and POSTs each to the Compass
 Facts API. Supports dry-run mode.
 
 Usage:
-    COMPASS_API_KEY="..." COMPASS_URL="https://..." DRY_RUN=false \\
+    FACT_SCHEMA_PATH=/opt/schemas/compass_fact_schema.json \\
+        COMPASS_API_KEY="..." COMPASS_URL="https://..." DRY_RUN=false \\
         python -m publish_to_compass.scripts.compass_publisher --facts-dir /mnt/facts
 
 Environment:
     COMPASS_API_KEY  - Bearer token for the Compass Facts API.
     COMPASS_URL      - Compass Facts API endpoint URL.
+    FACT_SCHEMA_PATH - Path to the Compass fact JSON Schema.
     DRY_RUN          - Set to "false" to actually publish (default: dry-run).
 """
 

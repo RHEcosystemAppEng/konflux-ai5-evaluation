@@ -23,6 +23,10 @@ spec:
       type: string
       default: "facts"
       description: Workspace-relative directory containing fact payload JSON files.
+    - name: fact-schema
+      type: string
+      default: "compass_fact_schema.json"
+      description: Compass fact JSON Schema filename in /opt/schemas.
     - name: namespace-name
       type: string
       description: Ephemeral namespace on the target cluster.
@@ -143,12 +147,18 @@ spec:
           value: $(params.job-template)
         - name: FACTS_DIR
           value: $(params.facts-dir)
+        - name: FACT_SCHEMA
+          value: $(params.fact-schema)
       script: |
         #!/usr/bin/env bash
         set -euo pipefail
 
         # Derive Python module name from task name and export for envsubst
         export TASK_MODULE="${TASK_NAME//-/_}"
+        if [[ ! "$JOB_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
+          echo "job-timeout must be a positive integer" >&2
+          exit 1
+        fi
 
         _ID="${PIPELINE_RUN_ID:-$TASK_RUN_UID}"
         RUN_ID=$(printf '%s' "$_ID" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9-]/-/g' | cut -c1-40)
@@ -165,7 +175,7 @@ spec:
         # Generate Job manifest from template
         # shellcheck disable=SC2016  # envsubst needs literal ${var} in single quotes
         envsubst \
-          '${JOB_NAME} ${NAMESPACE} ${JOB_TIMEOUT} ${IMAGE} ${CONFIGMAP_NAME} ${COMPASS_SECRET} ${CA_SECRET} ${DRY_RUN} ${TASK_MODULE}' \
+          '${JOB_NAME} ${NAMESPACE} ${JOB_TIMEOUT} ${IMAGE} ${CONFIGMAP_NAME} ${COMPASS_SECRET} ${CA_SECRET} ${DRY_RUN} ${TASK_MODULE} ${FACT_SCHEMA}' \
           < "/opt/${TASK_MODULE}/${JOB_TEMPLATE}" \
           > "$(workspaces.reports.path)/compass-publish-job.yaml"
 

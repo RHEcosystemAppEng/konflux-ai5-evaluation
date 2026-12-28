@@ -16,7 +16,8 @@ fact files with `factRef` and check data. This task does not contact Compass.
 | summary-dir | Workspace-relative directory containing phase summary JSON files | `reports` | false |
 | facts-dir | Workspace-relative output directory for generated fact JSON files | `facts` | false |
 | component-name | MCP server name, used for the Compass entity ref (e.g. my-mcp-server) | | true |
-| scorecard-config | Path to the scorecard YAML config file, relative to the task module | `config/scorecard.yaml` | false |
+| scorecard-config | Scorecard YAML filename in `/opt/config` | `scorecard.yaml` | false |
+| report-schema | Phase summary JSON Schema filename in `/opt/schemas` | `mcp_eval_report_schema.json` | false |
 
 ## Results
 
