@@ -3,7 +3,7 @@ kind: Pipeline
 metadata:
   name: plugin-component-build
   labels:
-    app.kubernetes.io/version: 2.0.0
+    app.kubernetes.io/version: 2.0.1
 spec:
   description: Build, evaluate and collect evidence for exactly one plugin. Official EC policies decide market eligibility
     from Chains-signed task results.
@@ -247,6 +247,8 @@ spec:
     type: string
   - name: soundcheck-checks
     type: string
+    default: '{"plugin":["has-support-group"],"skill":[],"mcp":[]}'
+    description: Bounded Compass SoundCheck allowlist for collection. Empty plugin list skips SoundCheck GET. Not a market bar.
   results:
   - name: EVALUATION_TIERS
     description: Explicit executed tiers selected from the merged-MR label or a manual override.

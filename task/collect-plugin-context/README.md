@@ -10,7 +10,10 @@ observations and collection time, bound to the image, revision and manifest.
 `TEST_OUTPUT` reports collection execution. Checker errors remain errors.
 
 Inputs include `compass-url`, a `soundcheck-checks` JSON object with plugin/skill/
-mcp ID lists, the existing Compass Secret and native trusted CA ConfigMap.
+mcp ID lists (default `{"plugin":["has-support-group"],"skill":[],"mcp":[]}`),
+the existing Compass Secret and native trusted CA ConfigMap. The default is a
+collection allowlist, not a market bar. An empty `plugin` list skips SoundCheck
+GET. Do not treat omitting this param as collect-all.
 Do not pass a verification bypass. The runtime leaves Tekton's `SSL_CERT_DIR`
 untouched and sets `SSL_CERT_FILE` to the mounted CA file.
 

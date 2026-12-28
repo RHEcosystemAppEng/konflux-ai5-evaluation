@@ -3,7 +3,7 @@ kind: Task
 metadata:
   name: collect-plugin-context
   labels:
-    app.kubernetes.io/version: 1.0.0
+    app.kubernetes.io/version: 1.0.1
   annotations:
     tekton.dev/displayName: collect-plugin-context
     tekton.dev/categories: Supply Chain Security
@@ -24,6 +24,8 @@ spec:
     type: string
   - name: soundcheck-checks
     type: string
+    default: '{"plugin":["has-support-group"],"skill":[],"mcp":[]}'
+    description: Bounded Compass SoundCheck allowlist. Empty plugin list skips SoundCheck GET. Not a market bar.
   - name: compass-secret
     type: string
     default: plugin-pipeline-compass-sec
