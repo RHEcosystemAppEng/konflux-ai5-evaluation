@@ -5,7 +5,7 @@ Runs gitleaks over an MCP server repository (static working-tree scan, no live
 verification) and normalizes its output into secrets-scan.json for SecretsGate.
 
 Usage:
-    python -m scripts.scanners.static_eval_secrets_scan <target_dir> --reports-dir <dir>
+    python -m mcp_static_eval.scripts.scanners.static_eval_secrets_scan <target_dir> --reports-dir <dir>
 """
 
 from __future__ import annotations
@@ -17,10 +17,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-from abevalflow.mcp.helpers import make_finding
-from .helpers import run_tool, write_scan
+from .helpers import make_finding, run_tool, write_scan
 
-logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
 logger = logging.getLogger(__name__)
 
 SCAN_FILENAME = "secrets-scan.json"
@@ -47,7 +45,8 @@ def normalize(gitleaks_findings: list[dict]) -> list[dict]:
     return findings
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
     parser = argparse.ArgumentParser(description="MCP static evaluation secrets scan (gitleaks)")
     parser.add_argument("target_dir", type=Path, help="MCP server repo to scan")
     parser.add_argument(
@@ -56,7 +55,7 @@ def main() -> int:
         required=True,
         help="Directory to write secrets-scan.json into",
     )
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     if not args.target_dir.is_dir():
         logger.error("Not a directory: %s", args.target_dir)
