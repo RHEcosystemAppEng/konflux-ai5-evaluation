@@ -1,3 +1,4 @@
+# CI test only (ubuntu-26.04 compatibility) -- do not merge.
 # to use this Task version and pin its published bundle digest. Pass git-url,
 # git-revision, target-label=evaluate, and pr-status-is=merged; use the has-label
 # result and retain the existing Git token Secret.
