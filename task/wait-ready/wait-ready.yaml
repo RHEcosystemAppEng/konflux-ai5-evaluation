@@ -21,11 +21,6 @@ spec:
       description: >-
         Maximum seconds to wait for readiness. Default 120s.
         Override per MCP server for those that need longer startup.
-  workspaces:
-    - name: target-kubeconfig
-      description: >-
-        Kubeconfig for the target cluster. Must contain a file named
-        "kubeconfig". All oc commands use this to reach the remote cluster.
   results:
     - name: ready-status
       description: '"ready" if all workloads are healthy; not written on failure'
@@ -33,8 +28,6 @@ spec:
     - name: wait
       image: registry.redhat.io/openshift4/ose-cli:latest
       env:
-        - name: KUBECONFIG
-          value: $(workspaces.target-kubeconfig.path)/kubeconfig
         - name: NAMESPACE
           value: $(params.namespace-name)
         - name: READINESS_TIMEOUT

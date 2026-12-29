@@ -1,14 +1,24 @@
 apiVersion: batch/v1
 kind: Job
 metadata:
-  name: ${JOB_NAME}
-  namespace: ${NAMESPACE}
+  generateName: mcp-behavioral-eval-
+  namespace: ${JOB_NAMESPACE}
+  labels:
+    abevalflow/runner-eval: "true"
+    abevalflow/run: "${RUNNER_PIPELINE_RUN_UID}"
+    abevalflow/server: "${COMPONENT_NAME}"
+    abevalflow/server-pipeline-run-uid: "${SERVER_PIPELINE_RUN_UID}"
 spec:
   backoffLimit: 0
+  ttlSecondsAfterFinished: 3600
   activeDeadlineSeconds: ${JOB_TIMEOUT}
   template:
     metadata:
       labels:
+        abevalflow/runner-eval: "true"
+        abevalflow/run: "${RUNNER_PIPELINE_RUN_UID}"
+        abevalflow/server: "${COMPONENT_NAME}"
+        abevalflow/server-pipeline-run-uid: "${SERVER_PIPELINE_RUN_UID}"
         abevalflow/mcp-client: "true"
         abevalflow/llm-access: "true"
     spec:

@@ -9,9 +9,6 @@
 ### Added
 
 - Initial version.
-- Dry-run and live publication of generated fact payloads to Compass
-  SoundCheck.
-- Target-cluster Secret copying, temporary ConfigMap mounting, and publisher
-  Job lifecycle management.
+- Dry-run and live publication of fact payloads to Compass SoundCheck.
 - Task-owned Compass fact schema and validation module.
-- Label the applied Job pod template with `abevalflow/compass-access=true` so namespace policies grant declared Compass access only.
+- Runs as a Job in the TaskRun's own namespace.

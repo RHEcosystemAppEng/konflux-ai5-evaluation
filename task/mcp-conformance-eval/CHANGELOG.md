@@ -9,10 +9,7 @@
 ### Added
 
 - Initial version.
-- Black-box deterministic conformance probe against a deployed MCP server
-  over Streamable HTTP — no LLM required.
+- Black-box deterministic conformance probe over Streamable HTTP.
 - Three-state evaluation model: pass / fail / not_evaluated.
-- Configurable MCP endpoint path.
-- Gate enforcement modes: block, warn, or disabled.
-- Runs as a Job on the target cluster.
-- Label the applied Job pod template with `abevalflow/mcp-client=true` and `abevalflow/openapi-access=true` so namespace policies grant MCP and declared OpenAPI access.
+- Configurable MCP endpoint path and gate enforcement modes.
+- Runs as a Job in the TaskRun's own namespace.

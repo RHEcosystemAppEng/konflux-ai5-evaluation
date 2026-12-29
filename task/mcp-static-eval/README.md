@@ -34,6 +34,16 @@ parameter, pulling the source from OCI instead of a PVC.  Use this
 variant in pipelines where a TA-aware git-clone task produces source as
 a Trusted Artifact.
 
+The variant also has a `use-pull-secret` parameter (default `"false"`). When
+`"true"`, its first step reads the Secret named by `image-pull-secret`
+(default `image-pull-secret`) in `server-namespace` with the TaskRun's
+ServiceAccount and writes its `.dockerconfigjson` to an in-memory volume.
+Only that step and the `use-trusted-artifact` step mount the volume, and
+`use-trusted-artifact` sets `AUTHFILE` to the file, which is the variable
+`build-trusted-artifacts` reads its pull credentials from (it ignores
+`DOCKER_CONFIG`), and deletes it when it ends. When `"false"`, the step uses
+the TaskRun's own credentials.
+
 ## Usage
 
 ### Workspace-based (base task)

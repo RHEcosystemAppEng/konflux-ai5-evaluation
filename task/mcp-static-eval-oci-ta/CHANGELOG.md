@@ -4,11 +4,6 @@
 
 ## Unreleased
 
-<!--
-When you make changes without bumping the version right away, document them here.
-If that's not something you ever plan to do, consider removing this section.
--->
-
 *Nothing yet.*
 
 ## 0.1.0
@@ -16,4 +11,6 @@ If that's not something you ever plan to do, consider removing this section.
 ### Added
 
 - OCI Trusted Artifacts variant of the `mcp-static-eval` task.
-- Fetches the MCP server source from an OCI artifact instead of a git clone workspace.
+- Fetches the MCP server source from an OCI artifact.
+- Optional pull credentials (`use-pull-secret`): reads `image-pull-secret` from `server-namespace` into an in-memory volume that only the pull step mounts.
+- Removes symlinks from the extracted source before scanning.

@@ -1,15 +1,28 @@
 # mcp-behavioral-eval task
 
 LLM-driven behavioral evaluation using mcpchecker against a deployed MCP
-server. Runs as a Kubernetes Job on the target cluster. Tests tool
-correctness, edge-case handling, and sensitive data redaction using
-configurable task suites.
+server. Tests tool correctness, edge-case handling, and sensitive data
+redaction using configurable task suites.
+
+mcpchecker runs as a Job in the TaskRun's own namespace and reaches the MCP Service in `namespace-name` at
+`http://<service-name>.<namespace-name>.svc:<service-port><mcp-path>`. The Job
+is created with `oc create` and a generated name (`mcp-behavioral-eval-<suffix>`),
+which the task uses to follow it and read its logs. The
+mcpchecker pod runs as the namespace's `default` ServiceAccount and carries the labels `abevalflow/runner-eval=true`,
+`abevalflow/run=<runner-pipeline-run-uid>`, `abevalflow/server=<component-name>`,
+`abevalflow/server-pipeline-run-uid=<server-pipeline-run-uid>`,
+`abevalflow/mcp-client=true`, and `abevalflow/llm-access=true`. The Job
+carries the first four labels too. The report's provenance records
+`server-pipeline-run-uid` as the pipeline run ID.
+
+`oc` uses the TaskRun's in-cluster ServiceAccount, which needs to create
+Jobs and read pods and pod logs in its own namespace.
 
 ## Parameters
 
 | name | description | default value | required |
 |---|---|---|---|
-| namespace-name | Ephemeral namespace where MCP server is deployed | | true |
+| namespace-name | Ephemeral namespace where the MCP server is deployed | | true |
 | service-name | K8s Service name of deployed MCP server | `mcp-server` | false |
 | service-port | Port MCP server listens on | `8080` | false |
 | job-timeout | Timeout for mcpchecker Job (seconds) | `7200` | false |
@@ -20,9 +33,9 @@ configurable task suites.
 | mcp-path | URL path suffix for MCP Streamable HTTP endpoint | `/mcp` | false |
 | job-template | Relative path to the Kubernetes Job template (from task directory) | `templates/mcp-behavioral-eval-job.yaml` | false |
 | suites-dir | Relative path to the mcpchecker task suites directory (from task directory) | `suites/default` | false |
-| secrets-namespace | Namespace on the target cluster where LLM secrets are stored | `mcp-eval-secrets` | false |
-| pipeline-run-id | Pipeline run ID for provenance tracking and unique job naming | `""` | false |
-| component-name | MCP server name being evaluated | | true |
+| runner-pipeline-run-uid | Run identifier set as the `abevalflow/run` label on the mcpchecker Job and pod; lowercase DNS label, at most 63 characters | | true |
+| server-pipeline-run-uid | UID of the MCP owner's PipelineRun that requested the evaluation, set as the `abevalflow/server-pipeline-run-uid` label on the mcpchecker Job and pod and recorded as the pipeline run ID in the report's provenance; lowercase DNS label, at most 63 characters | | true |
+| component-name | MCP server name being evaluated, set as the `abevalflow/server` label on the mcpchecker Job and pod; lowercase DNS label, at most 63 characters | | true |
 
 ## Results
 
@@ -35,19 +48,14 @@ configurable task suites.
 | name | description |
 |---|---|
 | reports | Persistent workspace for report and result output. |
-| target-kubeconfig | Kubeconfig for the target cluster where the MCP server is deployed. |
 
 ## Secrets
 
-Secrets are read from the **target test cluster** (in the namespace
-specified by the `secrets-namespace` param, default `mcp-eval-secrets`) and copied into the
-ephemeral evaluation namespace.
-
-| Secret (param) | Keys | Source | Purpose |
-|---|---|---|---|
-| `llm-agent-secret` (default `mcp-eval-llm-agent`) | `openai-api-key`, `openai-base-url`, `anthropic-api-key`, `anthropic-base-url`, `model-name` | Target cluster (`secrets-namespace`) | LLM agent credentials for mcpchecker. |
-| `llm-judge-secret` (default `mcp-eval-llm-judge`) | `model-name` | Target cluster (`secrets-namespace`) | Judge LLM model name. |
-| `llm-ca-secret` (default `mcp-eval-ca`) | `ca.crt` | Target cluster (`secrets-namespace`) | CA certificate bundle for internal LLM endpoints. |
+| Secret (param) | Keys | Purpose |
+|---|---|---|
+| `llm-agent-secret` (default `mcp-eval-llm-agent`) | `openai-api-key`, `openai-base-url`, `anthropic-api-key`, `anthropic-base-url`, `model-name` | LLM agent credentials for mcpchecker. |
+| `llm-judge-secret` (default `mcp-eval-llm-judge`) | `model-name` | Judge LLM model name. |
+| `llm-ca-secret` (default `mcp-eval-ca`) | `ca.crt` | CA certificate bundle for internal LLM endpoints. |
 
 ## Usage
 
@@ -65,14 +73,14 @@ ephemeral evaluation namespace.
       value: task
   params:
   - name: namespace-name
-    value: $(tasks.create-namespace.results.namespace-name)
-  - name: pipeline-run-id
-    value: $(context.pipelineRun.name)
+    value: $(params.server-namespace)
+  - name: runner-pipeline-run-uid
+    value: $(context.pipelineRun.uid)
   - name: component-name
-    value: $(tasks.parse-snapshot.results.component-name)
+    value: $(params.component-name)
+  - name: server-pipeline-run-uid
+    value: $(params.pipeline-run-uid)
   workspaces:
   - name: reports
     workspace: shared-workspace
-  - name: target-kubeconfig
-    workspace: target-kubeconfig
 ```

@@ -1,12 +1,114 @@
 ---
 base: ../mcp-static-eval/mcp-static-eval.yaml
-add:
-  - use-source
+# The use-trusted-artifact step is defined here instead of with
+# "add: [use-source]" so it can read the MCP owner's pull credentials.
+# build-trusted-artifacts reads them from AUTHFILE (default
+# $HOME/.docker/config.json) and ignores DOCKER_CONFIG.
+# The credentials are written to an in-memory volume that only the
+# get-pull-secret and use-trusted-artifact steps mount, so the scanner
+# steps cannot read them.
 removeWorkspaces:
   - source
-useTAVolumeMount: true
-addTAVolumeMount:
+addParams:
+  - name: SOURCE_ARTIFACT
+    type: string
+    description: The Trusted Artifact URI pointing to the artifact with the application source code.
+  - name: use-pull-secret
+    type: string
+    default: "false"
+    description: >-
+      "true" pulls SOURCE_ARTIFACT with the credentials in the Secret named
+      by image-pull-secret in server-namespace. "false" uses the TaskRun's
+      own credentials.
+  - name: server-namespace
+    type: string
+    default: ""
+    description: Namespace holding the pull Secret. Required if use-pull-secret is "true".
+  - name: image-pull-secret
+    type: string
+    default: image-pull-secret
+    description: >-
+      Name of the Secret with a .dockerconfigjson key that can pull
+      SOURCE_ARTIFACT. Used only if use-pull-secret is "true".
+addVolume:
   - name: workdir
-    mountPath: /var/workdir
+    emptyDir: {}
+  - name: registry-auth
+    emptyDir:
+      medium: Memory
+additionalSteps:
+  - at: 0
+    name: get-pull-secret
+    image: registry.redhat.io/openshift4/ose-cli:latest
+    env:
+      - name: USE_PULL_SECRET
+        value: $(params.use-pull-secret)
+      - name: SERVER_NAMESPACE
+        value: $(params.server-namespace)
+      - name: IMAGE_PULL_SECRET
+        value: $(params.image-pull-secret)
+    script: |
+      #!/usr/bin/env bash
+      set -euo pipefail
+      if [ "$USE_PULL_SECRET" = false ]; then
+        echo "use-pull-secret is false; using the TaskRun's own credentials"
+        exit 0
+      fi
+      if [ "$USE_PULL_SECRET" != true ]; then
+        echo "ERROR: use-pull-secret must be true or false, got '$USE_PULL_SECRET'" >&2
+        exit 1
+      fi
+      if [ -z "$SERVER_NAMESPACE" ]; then
+        echo "ERROR: server-namespace is required if use-pull-secret is true" >&2
+        exit 1
+      fi
+      if ! PULL_SECRET=$(oc get secret "$IMAGE_PULL_SECRET" -n "$SERVER_NAMESPACE" \
+        -o 'jsonpath={.data.\.dockerconfigjson}'); then
+        echo "ERROR: cannot read Secret $IMAGE_PULL_SECRET in $SERVER_NAMESPACE;" \
+          "the runner can only read a Secret named image-pull-secret" >&2
+        exit 1
+      fi
+      if [ -z "$PULL_SECRET" ]; then
+        echo "ERROR: Secret $IMAGE_PULL_SECRET in $SERVER_NAMESPACE has no .dockerconfigjson key" >&2
+        exit 1
+      fi
+      umask 077
+      printf '%s' "$PULL_SECRET" | base64 --decode > /registry-auth/config.json
+      echo "Wrote pull credentials from Secret $IMAGE_PULL_SECRET to the in-memory volume"
+    volumeMounts:
+      - name: registry-auth
+        mountPath: /registry-auth
+  - at: 1
+    name: use-trusted-artifact
+    image: quay.io/konflux-ci/build-trusted-artifacts:latest@sha256:d7e9f457d819b91d5f4b62effea105d54c6e54bedcc3afb2a7a9fcaaf752076b
+    env:
+      - name: SOURCE_ARTIFACT
+        value: $(params.SOURCE_ARTIFACT)
+    script: |
+      #!/bin/bash
+      set -euo pipefail
+      if [ -f /registry-auth/config.json ]; then
+        trap 'rm -f /registry-auth/config.json' EXIT
+        export AUTHFILE=/registry-auth/config.json
+        echo "Using the pull credentials from Secret image-pull-secret"
+      fi
+      /usr/local/bin/entrypoint use "$SOURCE_ARTIFACT=/var/workdir/source"
+    volumeMounts:
+      - name: workdir
+        mountPath: /var/workdir
+      - name: registry-auth
+        mountPath: /registry-auth
+  - at: 2
+    name: remove-symlinks
+    image: registry.redhat.io/openshift4/ose-cli:latest
+    script: |
+      #!/bin/bash
+      set -euo pipefail
+      echo "Removing symlinks from extracted source to prevent path traversal"
+      find /var/workdir/source -type l -delete
+      echo "Symlinks removed"
+    volumeMounts:
+      - name: workdir
+        mountPath: /var/workdir
 replacements:
   workspaces.source.path: /var/workdir/source

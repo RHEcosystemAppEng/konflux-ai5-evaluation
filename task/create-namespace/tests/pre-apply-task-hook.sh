@@ -3,9 +3,15 @@
 # create-namespace: creating namespaces and rolebindings. Also creates
 # the mcp-eval-ephemeral-access-cr ClusterRole that the task references
 # when granting the pipeline SA access inside the new namespace.
+#
+# The test passes the test namespace as runner-namespace, so MCP clients in
+# the test namespace stand in for the MCP evaluators in mcp-eval-runner.
+# OTHER_NS holds the same kind of client outside the runner namespace.
 set -e
 
 TEST_NS="$2"
+# Must match OTHER_NAMESPACE in test-create-namespace.yaml
+OTHER_NS="${TEST_NS}-other"
 
 # ClusterRole: namespace management (create, get, apply namespaces + rolebindings)
 # plus bind permission for mcp-eval-ephemeral-access-cr to avoid RBAC escalation
@@ -28,6 +34,11 @@ rules:
     resourceNames: ["mcp-eval-ephemeral-access-cr"]
     resources: ["clusterroles"]
     verbs: ["bind"]
+  # Test harness only: the network checks run their probes with kubectl exec.
+  # mcp-eval-ephemeral-access-cr does not grant pods/exec.
+  - apiGroups: [""]
+    resources: ["pods/exec"]
+    verbs: ["create"]
 EOF
 
 # Bind ClusterRole to the appstudio-pipeline SA in the test namespace
@@ -75,15 +86,16 @@ rules:
   - apiGroups: [""]
     resources: ["pods/log", "events"]
     verbs: ["get", "list"]
-  - apiGroups: [""]
-    resources: ["pods/exec"]
-    verbs: ["create"]
 EOF
 
-# Allow the test pipeline to create its backend listener in the test namespace.
-kubectl create rolebinding network-fixture-access \
-  --clusterrole=mcp-eval-ephemeral-access-cr \
-  --serviceaccount="${TEST_NS}:appstudio-pipeline" -n "$TEST_NS" \
-  --dry-run=client -o yaml | kubectl apply -f -
+# Allow the test pipeline to create its backend listener and MCP clients in
+# the test namespace, and an MCP client in the other namespace.
+kubectl create namespace "$OTHER_NS" --dry-run=client -o yaml | kubectl apply -f -
+for NS in "$TEST_NS" "$OTHER_NS"; do
+  kubectl create rolebinding network-fixture-access \
+    --clusterrole=mcp-eval-ephemeral-access-cr \
+    --serviceaccount="${TEST_NS}:appstudio-pipeline" -n "$NS" \
+    --dry-run=client -o yaml | kubectl apply -f -
+done
 
 echo "Pre-requirements setup complete for namespace: $TEST_NS"

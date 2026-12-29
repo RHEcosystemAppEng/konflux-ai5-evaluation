@@ -1,90 +1,67 @@
 #!/bin/bash
-# Grants the appstudio-pipeline SA cluster-level permissions needed by
-# the publish-to-compass test pipeline: creating namespaces, managing
-# secrets, configmaps, and jobs for the publish workflow.
+# Prepares the publish-to-compass test like the mcp-eval-runner: the
+# Compass and CA Secrets live in the test namespace (the TaskRun's
+# namespace), where the facts ConfigMap and the publish Job are created.
 set -e
 
 TEST_NS="$2"
 
-kubectl apply -f - <<'EOF'
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRole
-metadata:
-  name: test-namespace-manager
-rules:
-  - apiGroups: [""]
-    resources: ["namespaces"]
-    verbs: ["get", "list", "create", "update", "patch", "delete"]
-  - apiGroups: [""]
-    resources: ["secrets", "configmaps"]
-    verbs: ["get", "list", "create", "update", "patch", "delete"]
-  - apiGroups: ["batch"]
-    resources: ["jobs"]
-    verbs: ["get", "list", "create", "delete", "watch"]
-  - apiGroups: ["batch"]
-    resources: ["jobs/status"]
-    verbs: ["get", "list", "watch"]
-  - apiGroups: [""]
-    resources: ["pods", "pods/log"]
-    verbs: ["get", "list", "watch"]
-EOF
-
-# Create the shared secrets namespace and grant access to its secrets
-kubectl create namespace mcp-eval-secrets --dry-run=client -o yaml | kubectl apply -f -
-
+# The TaskRun's in-cluster ServiceAccount creates the facts ConfigMap and
+# the publish Job in its own namespace and reads the Job's logs.
 kubectl apply -f - <<EOF
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
 metadata:
-  name: mcp-eval-secrets-access
-  namespace: mcp-eval-secrets
+  name: test-publish-job-runner
+  namespace: ${TEST_NS}
 rules:
   - apiGroups: [""]
-    resources: ["secrets"]
+    resources: ["configmaps"]
     verbs: ["get", "list", "create", "delete"]
+  - apiGroups: ["batch"]
+    resources: ["jobs"]
+    verbs: ["get", "list", "watch", "create", "patch", "delete"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods/log"]
+    verbs: ["get"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
 metadata:
-  name: test-mcp-eval-secrets
-  namespace: mcp-eval-secrets
+  name: test-publish-job-runner
+  namespace: ${TEST_NS}
 roleRef:
   apiGroup: rbac.authorization.k8s.io
   kind: Role
-  name: mcp-eval-secrets-access
+  name: test-publish-job-runner
 subjects:
   - kind: ServiceAccount
     name: appstudio-pipeline
     namespace: ${TEST_NS}
 EOF
 
-kubectl apply -f - <<EOF
-apiVersion: rbac.authorization.k8s.io/v1
-kind: ClusterRoleBinding
-metadata:
-  name: test-namespace-manager-binding
-roleRef:
-  apiGroup: rbac.authorization.k8s.io
-  kind: ClusterRole
-  name: test-namespace-manager
-subjects:
-  - kind: ServiceAccount
-    name: appstudio-pipeline
-    namespace: ${TEST_NS}
-EOF
-
-# Create dummy Compass secret in mcp-eval-secrets namespace for the test
-# (The task will copy it to the ephemeral namespace)
+# Dummy Compass Secret and a CA Secret (holding the cluster's root CA as a
+# stand-in certificate) in the test namespace, which the publish Job mounts
+# directly.
 kubectl apply -f - <<EOF
 apiVersion: v1
 kind: Secret
 metadata:
   name: mcp-eval-compass
-  namespace: mcp-eval-secrets
+  namespace: ${TEST_NS}
 type: Opaque
 stringData:
   api-key: dummy-api-key
   compass-url: https://compass.example.com
 EOF
+
+CA_FILE=$(mktemp)
+trap 'rm -f "$CA_FILE"' EXIT
+kubectl get configmap kube-root-ca.crt -n "${TEST_NS}" -o jsonpath='{.data.ca\.crt}' > "$CA_FILE"
+kubectl create secret generic mcp-eval-ca -n "${TEST_NS}" \
+  --from-file=ca.crt="$CA_FILE" --dry-run=client -o yaml | kubectl apply -f -
 
 echo "Pre-requirements setup complete for namespace: $TEST_NS"

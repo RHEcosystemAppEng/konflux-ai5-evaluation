@@ -63,6 +63,9 @@ COPY task/mcp-behavioral-eval/scripts     /opt/mcp_behavioral_eval/scripts
 COPY task/mcp-behavioral-eval/suites      /opt/mcp_behavioral_eval/suites
 COPY task/mcp-behavioral-eval/templates   /opt/mcp_behavioral_eval/templates
 
+# request-mcp-evaluation → request_mcp_evaluation
+COPY task/request-mcp-evaluation/templates /opt/request_mcp_evaluation/templates
+
 # generate-compass-facts → generate_compass_facts
 COPY task/generate-compass-facts/__init__.py /opt/generate_compass_facts/__init__.py
 COPY task/generate-compass-facts/scripts     /opt/generate_compass_facts/scripts

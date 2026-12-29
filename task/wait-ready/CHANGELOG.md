@@ -9,8 +9,6 @@
 ### Added
 
 - Initial version.
-- Waits for all Deployments and StatefulSets created by the Helm release
-  to complete their rollout with a configurable timeout.
-- Final pod-level readiness sweep catches standalone pods, Jobs, and
-  sidecars not managed by a Deployment or StatefulSet.
+- Waits for all Deployments and StatefulSets to complete their rollout.
+- Final pod-level readiness sweep catches standalone pods and sidecars.
 - Fails on error states such as CrashLoopBackOff and ImagePullBackOff.

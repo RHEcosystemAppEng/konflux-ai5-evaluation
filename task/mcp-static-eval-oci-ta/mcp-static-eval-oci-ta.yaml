@@ -22,22 +22,41 @@ spec:
         allow-list (e.g. "apache-2.0 mit"). Empty uses DEFAULT_ALLOWED_LICENSES.
       type: string
       default: ""
+    - name: image-pull-secret
+      description: Name of the Secret with a .dockerconfigjson key that can
+        pull SOURCE_ARTIFACT. Used only if use-pull-secret is "true".
+      type: string
+      default: image-pull-secret
     - name: mcp-eval-image
       description: MCP eval image with the scanners (gitleaks, semgrep, licensee)
         and the static evaluation scripts.
       type: string
       default: quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1
+    - name: server-namespace
+      description: Namespace holding the pull Secret. Required if use-pull-secret
+        is "true".
+      type: string
+      default: ""
     - name: source-subdir
       description: Subdirectory within the workspace where the MCP server
         repository is cloned (relative to the workspace root). Use "." for
         the workspace root.
       type: string
       default: .
+    - name: use-pull-secret
+      description: '"true" pulls SOURCE_ARTIFACT with the credentials in the
+        Secret named by image-pull-secret in server-namespace. "false" uses
+        the TaskRun''s own credentials.'
+      type: string
+      default: "false"
   results:
     - name: report-path
       description: Path to the static evaluation summary JSON, relative to
         the reports workspace root.
   volumes:
+    - name: registry-auth
+      emptyDir:
+        medium: Memory
     - name: workdir
       emptyDir: {}
   workspaces:
@@ -45,14 +64,76 @@ spec:
       description: Workspace for persistent report and result output (write
         reports here so they survive beyond this task's pod).
   steps:
+    - name: get-pull-secret
+      image: registry.redhat.io/openshift4/ose-cli:latest
+      volumeMounts:
+        - mountPath: /registry-auth
+          name: registry-auth
+      env:
+        - name: USE_PULL_SECRET
+          value: $(params.use-pull-secret)
+        - name: SERVER_NAMESPACE
+          value: $(params.server-namespace)
+        - name: IMAGE_PULL_SECRET
+          value: $(params.image-pull-secret)
+      script: |
+        #!/usr/bin/env bash
+        set -euo pipefail
+        if [ "$USE_PULL_SECRET" = false ]; then
+          echo "use-pull-secret is false; using the TaskRun's own credentials"
+          exit 0
+        fi
+        if [ "$USE_PULL_SECRET" != true ]; then
+          echo "ERROR: use-pull-secret must be true or false, got '$USE_PULL_SECRET'" >&2
+          exit 1
+        fi
+        if [ -z "$SERVER_NAMESPACE" ]; then
+          echo "ERROR: server-namespace is required if use-pull-secret is true" >&2
+          exit 1
+        fi
+        if ! PULL_SECRET=$(oc get secret "$IMAGE_PULL_SECRET" -n "$SERVER_NAMESPACE" \
+          -o 'jsonpath={.data.\.dockerconfigjson}'); then
+          echo "ERROR: cannot read Secret $IMAGE_PULL_SECRET in $SERVER_NAMESPACE;" \
+            "the runner can only read a Secret named image-pull-secret" >&2
+          exit 1
+        fi
+        if [ -z "$PULL_SECRET" ]; then
+          echo "ERROR: Secret $IMAGE_PULL_SECRET in $SERVER_NAMESPACE has no .dockerconfigjson key" >&2
+          exit 1
+        fi
+        umask 077
+        printf '%s' "$PULL_SECRET" | base64 --decode >/registry-auth/config.json
+        echo "Wrote pull credentials from Secret $IMAGE_PULL_SECRET to the in-memory volume"
     - name: use-trusted-artifact
       image: quay.io/konflux-ci/build-trusted-artifacts:latest@sha256:d7e9f457d819b91d5f4b62effea105d54c6e54bedcc3afb2a7a9fcaaf752076b
-      args:
-        - use
-        - $(params.SOURCE_ARTIFACT)=/var/workdir/source
       volumeMounts:
         - mountPath: /var/workdir
           name: workdir
+        - mountPath: /registry-auth
+          name: registry-auth
+      env:
+        - name: SOURCE_ARTIFACT
+          value: $(params.SOURCE_ARTIFACT)
+      script: |
+        #!/bin/bash
+        set -euo pipefail
+        if [ -f /registry-auth/config.json ]; then
+          trap 'rm -f /registry-auth/config.json' EXIT
+          export AUTHFILE=/registry-auth/config.json
+          echo "Using the pull credentials from Secret image-pull-secret"
+        fi
+        /usr/local/bin/entrypoint use "$SOURCE_ARTIFACT=/var/workdir/source"
+    - name: remove-symlinks
+      image: registry.redhat.io/openshift4/ose-cli:latest
+      volumeMounts:
+        - mountPath: /var/workdir
+          name: workdir
+      script: |
+        #!/bin/bash
+        set -euo pipefail
+        echo "Removing symlinks from extracted source to prevent path traversal"
+        find /var/workdir/source -type l -delete
+        echo "Symlinks removed"
     - name: scan
       image: $(params.mcp-eval-image)
       imagePullPolicy: Always

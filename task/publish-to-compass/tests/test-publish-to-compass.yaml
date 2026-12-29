@@ -1,6 +1,10 @@
-# Tests dry-run mode with actual fact files and dummy Compass secret.
-# Creates valid fact files, dummy secret, and verifies the task runs
-# the publish Job in dry-run mode without hitting the actual Compass API.
+# Tests dry-run mode with actual fact files and dummy Compass and CA Secrets,
+# the way the mcp-eval-runner runs it: the TaskRun's in-cluster ServiceAccount, the
+# Secrets created in the test namespace (the TaskRun's namespace) by
+# pre-apply-task-hook.sh, and the publish Job run there. Verifies the task
+# runs the publish Job in dry-run mode without hitting the actual Compass API,
+# and deletes the facts ConfigMap and the Job it created (both with generated
+# names and the server labels).
 apiVersion: tekton.dev/v1
 kind: Pipeline
 metadata:
@@ -10,60 +14,6 @@ spec:
     - name: tests-workspace
       description: The workspace provided by the test runner script.
   tasks:
-    - name: setup-kubeconfig
-      taskSpec:
-        workspaces:
-          - name: kubeconfig-ws
-        steps:
-          - name: create-kubeconfig
-            image: bitnami/kubectl:latest
-            script: |
-              #!/bin/bash
-              set -e
-              KUBECONFIG_PATH="$(workspaces.kubeconfig-ws.path)/kubeconfig"
-              TOKEN=$(cat /var/run/secrets/kubernetes.io/serviceaccount/token)
-              CA_CERT=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt
-              cat > "$KUBECONFIG_PATH" <<EOF
-              apiVersion: v1
-              kind: Config
-              clusters:
-              - cluster:
-                  certificate-authority: ${CA_CERT}
-                  server: https://${KUBERNETES_SERVICE_HOST}:${KUBERNETES_SERVICE_PORT}
-                name: test-cluster
-              contexts:
-              - context:
-                  cluster: test-cluster
-                  user: test-user
-                name: test-context
-              current-context: test-context
-              users:
-              - name: test-user
-                user:
-                  token: ${TOKEN}
-              EOF
-              echo "Created in-cluster kubeconfig"
-      workspaces:
-        - name: kubeconfig-ws
-          workspace: tests-workspace
-
-    - name: create-test-namespace
-      runAfter:
-        - setup-kubeconfig
-      taskSpec:
-        results:
-          - name: namespace-name
-        steps:
-          - name: create-namespace
-            image: bitnami/kubectl:latest
-            script: |
-              #!/bin/bash
-              set -e
-              NS_NAME="mcp-eval-publish-test-$(date +%s)"
-              echo "Creating test namespace: ${NS_NAME}"
-              kubectl create namespace "${NS_NAME}"
-              echo -n "${NS_NAME}" > "$(results.namespace-name.path)"
-
     - name: setup-test-facts
       taskSpec:
         workspaces:
@@ -100,23 +50,26 @@ spec:
 
     - name: run-publish-to-compass
       runAfter:
-        - create-test-namespace
         - setup-test-facts
       taskRef:
         name: publish-to-compass
       params:
         - name: facts-dir
           value: "facts"
-        - name: namespace-name
-          value: $(tasks.create-test-namespace.results.namespace-name)
+        - name: runner-pipeline-run-uid
+          value: $(context.pipelineRun.uid)
+        - name: component-name
+          value: foo
+        - name: server-pipeline-run-uid
+          value: konflux-$(context.pipelineRun.uid)
         - name: compass-secret
           value: "mcp-eval-compass"
+        - name: ca-secret
+          value: "mcp-eval-ca"
         - name: dry-run
           value: "true"
       workspaces:
         - name: reports
-          workspace: tests-workspace
-        - name: target-kubeconfig
           workspace: tests-workspace
 
     - name: verify-dry-run
@@ -125,11 +78,32 @@ spec:
       params:
         - name: publish-status
           value: $(tasks.run-publish-to-compass.results.publish-status)
+        - name: uid
+          value: $(context.pipelineRun.uid)
       taskSpec:
         params:
           - name: publish-status
             type: string
+          - name: uid
+            type: string
         steps:
+          - name: check-cleanup
+            image: bitnami/kubectl:latest
+            env:
+              - name: UID_VALUE
+                value: $(params.uid)
+              - name: NAMESPACE
+                value: $(context.pipelineRun.namespace)
+            script: |
+              #!/bin/bash
+              set -euo pipefail
+              LEFT=$(kubectl get jobs,configmaps -n "$NAMESPACE" \
+                -l "abevalflow/server-pipeline-run-uid=konflux-$UID_VALUE" -o name)
+              if [ -n "$LEFT" ]; then
+                echo "FAIL: the publish Job or facts ConfigMap was left behind: $LEFT"
+                exit 1
+              fi
+              echo "publish-to-compass deleted the objects it created"
           - name: check-dry-run
             image: registry.access.redhat.com/ubi9/ubi-minimal:9.6
             env:

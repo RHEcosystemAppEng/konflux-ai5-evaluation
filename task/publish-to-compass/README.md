@@ -1,10 +1,25 @@
 # publish-to-compass task
 
 Publishes pre-built fact payload JSON files to Compass SoundCheck. The task
-copies Compass credentials into the ephemeral evaluation namespace, mounts
-the fact files through a temporary ConfigMap, and runs the publisher as a Job
-on the target cluster. The publisher validates facts using the schema in the
-shared MCP image. Publishing defaults to dry-run mode.
+mounts the fact files through a temporary ConfigMap and runs the publisher in
+the TaskRun's own namespace. The ConfigMap and then the publisher Job are
+created with `oc create` and generated names (`mcp-eval-facts-<suffix>`,
+`publish-to-compass-<suffix>`); the Job mounts the ConfigMap by its generated
+name, and the task deletes both when it ends. The publisher pod
+runs as the namespace's `default` ServiceAccount and
+carries the labels `abevalflow/runner-eval=true`, `abevalflow/run=<runner-pipeline-run-uid>`,
+`abevalflow/server=<component-name>`,
+`abevalflow/server-pipeline-run-uid=<server-pipeline-run-uid>` and
+`abevalflow/compass-access=true`. The Job and the facts ConfigMap carry
+`abevalflow/run`, `abevalflow/server` and
+`abevalflow/server-pipeline-run-uid` too.
+
+`oc` uses the TaskRun's in-cluster ServiceAccount, which needs to create
+ConfigMaps and Jobs and read pods and pod logs in its own namespace.
+
+The task owns its Compass fact validator and fact
+schema; it does not import generation code. Publishing defaults to dry-run
+mode.
 
 ## Parameters
 
@@ -12,14 +27,14 @@ shared MCP image. Publishing defaults to dry-run mode.
 |---|---|---|---|
 | mcp-eval-image | Image containing the publisher code and Job template | `quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1` | false |
 | facts-dir | Workspace-relative directory containing fact payload JSON files | `facts` | false |
-| fact-schema | Compass fact JSON Schema filename in `/opt/schemas` | `compass_fact_schema.json` | false |
-| namespace-name | Ephemeral namespace on the target cluster | | true |
-| compass-secret | Secret containing `api-key`, `compass-url`, and `entity-ref` | `mcp-eval-compass` | false |
-| secrets-namespace | Target-cluster namespace containing the Compass Secret | `mcp-eval-secrets` | false |
-| configmap-name | Temporary ConfigMap used to mount fact files | `compass-facts` | false |
+| compass-secret | Secret containing `api-key` and `compass-url` | `mcp-eval-compass` | false |
+| ca-secret | Secret containing `ca.crt` for internal Compass endpoints; optional at runtime | `mcp-eval-ca` | false |
 | dry-run | Set to `false` to publish; otherwise only report intended POSTs | `true` | false |
 | job-timeout | Publisher Job timeout in seconds | `120` | false |
 | job-template | Publisher Job template path inside the image | `/opt/templates/mcp-compass-publish-job.yaml` | false |
+| runner-pipeline-run-uid | Run identifier set as the `abevalflow/run` label on the publisher Job, its pod and the facts ConfigMap; lowercase DNS label, at most 63 characters | | true |
+| component-name | MCP server name, set as the `abevalflow/server` label on the same objects; lowercase DNS label, at most 63 characters | | true |
+| server-pipeline-run-uid | UID of the MCP owner's PipelineRun that requested the evaluation, set as the `abevalflow/server-pipeline-run-uid` label on the same objects; lowercase DNS label, at most 63 characters | | true |
 
 ## Results
 
@@ -32,13 +47,13 @@ shared MCP image. Publishing defaults to dry-run mode.
 | name | description |
 |---|---|
 | reports | Shared workspace containing generated fact files. |
-| target-kubeconfig | Kubeconfig Secret workspace for the target cluster. |
 
 ## Secrets
 
-| Secret (param) | Keys | Source | Purpose |
-|---|---|---|---|
-| `compass-secret` | `api-key`, `compass-url`, `entity-ref` | Target cluster (`secrets-namespace`) | Authenticates and identifies the Compass fact destination. |
+| Secret (param) | Keys | Purpose |
+|---|---|---|
+| `compass-secret` | `api-key`, `compass-url` | Authenticates to Compass and sets the Compass URL facts are posted to. |
+| `ca-secret` | `ca.crt` | Optional CA certificate for internal Compass endpoints. |
 
 ## Usage
 
@@ -55,11 +70,13 @@ shared MCP image. Publishing defaults to dry-run mode.
     - name: kind
       value: task
   params:
-  - name: namespace-name
-    value: $(tasks.create-namespace.results.namespace-name)
+  - name: runner-pipeline-run-uid
+    value: $(context.pipelineRun.uid)
+  - name: component-name
+    value: $(params.component-name)
+  - name: server-pipeline-run-uid
+    value: $(params.pipeline-run-uid)
   workspaces:
   - name: reports
     workspace: shared-workspace
-  - name: target-kubeconfig
-    workspace: target-kubeconfig
 ```

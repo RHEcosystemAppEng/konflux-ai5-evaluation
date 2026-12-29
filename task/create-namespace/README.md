@@ -24,12 +24,8 @@ and mount it as the `target-kubeconfig` workspace.
 |---|---|---|---|
 | component-name | MCP server name. Recorded in the `abevalflow/server` label and used for the default ServiceAccount name | | true |
 | pipeline-run-uid | PipelineRun UID, used in the namespace name and the `abevalflow/run-uid` label; falls back to the TaskRun UID if empty | `""` | false |
-| mcp-endpoints | MCP owner's endpoint Secret in the Konflux TaskRun namespace | `mcp-endpoints` | false |
-| llm-agent-secret | Maintainer's LLM agent Secret on the target cluster. Empty skips the lookup. | `mcp-eval-llm-agent` | false |
-| llm-judge-secret | Maintainer's LLM judge Secret on the target cluster. Empty skips the lookup. | `mcp-eval-llm-judge` | false |
-| compass-secret | Maintainer's Compass Secret on the target cluster. Empty skips the lookup. | `mcp-eval-compass` | false |
-| database-secret | Maintainer's DB Secret on the target cluster. Set when using `publish-to-db`. | empty | false |
-| secrets-namespace | Namespace containing the maintainer Secrets on the target cluster | `mcp-eval-secrets` | false |
+| mcp-endpoints | MCP owner's endpoint Secret, with optional `backend-endpoints` key listing the external addresses the MCP server may reach | `mcp-endpoints` | false |
+| runner-namespace | Namespace on the target cluster where the MCP evaluators run | `mcp-eval-runner` | false |
 | service-port | MCP server port the MCP evaluators may connect to; match deploy-mcp | `8080` | false |
 | dns-namespace | Namespace of the cluster DNS resolver | `openshift-dns` | false |
 | dns-port | UDP/TCP DNS endpoint port, after Service translation | `5353` | false |
@@ -53,31 +49,20 @@ and mount it as the `target-kubeconfig` workspace.
 The namespace denies all traffic by default, then allows only what the
 evaluation needs:
 
-| Component | Allowed outgoing traffic, in addition to DNS |
-|---|---|
-| Your MCP server (chart pods) | Other chart pods and your declared backend endpoints |
-| Conformance evaluator (`mcp-conformance-eval`) | The MCP server port and your declared OpenAPI endpoints |
-| Behavioral evaluator (`mcp-behavioral-eval`) | The MCP server port and the LLM endpoints |
-| Compass publisher (`publish-to-compass`) | The Compass endpoints |
-| DB writer (`publish-to-db`) | Declared database endpoints |
+- Your MCP server (chart pods) may connect to DNS, other chart pods and your
+  declared backend endpoints.
+- Chart pods can connect to each other on any port. Besides that, incoming
+  connections are allowed only from the MCP evaluators in `runner-namespace`
+  to the chart pods, on `service-port`.
+- Other pods in the namespace may only use DNS.
 
-When using `publish-to-db`, pass its `database-secret` and `secrets-namespace`
-values to this Task. The target credentials need `get` access to that Secret.
-It must declare `egress-endpoints` for the DB writer. A configured DB Secret
-with no endpoints fails before namespace creation.
+The MCP evaluators do not run in this namespace. Their network access,
+including your `openapi-endpoints`, is set up where they run (see
+[request-mcp-evaluation](../request-mcp-evaluation/README.md)).
 
-Chart pods can connect to each other on any port. Besides that, incoming
-connections are allowed only from the MCP evaluators in the same namespace to
-the chart pods, on `service-port`.
-
-Declare your endpoints in the `mcp-endpoints` Secret in your Konflux tenant
-namespace:
-
-- `backend-endpoints`: services your MCP server calls.
-- `openapi-endpoints`: only if your OpenAPI spec is hosted outside the MCP
-  server.
-
-Each is a comma-separated list of `IPv4:port` pairs (TCP), for example
+Declare the services your MCP server calls in the `backend-endpoints` key of
+the `mcp-endpoints` Secret in your Konflux tenant namespace: a
+comma-separated list of `IPv4:port` pairs (TCP), for example
 `192.0.2.10:443,192.0.2.11:8443`.
 
 Limitations:
@@ -88,7 +73,8 @@ Limitations:
 - Endpoints must be outside the cluster. Pods cannot reach other namespaces
   or the cluster nodes, including the cluster API.
 - Pods cannot use host networking.
-- A missing or empty list allows no external access.
+- A missing or empty list allows no external access. An invalid entry in
+  either list fails the task.
 
 ## Usage
 

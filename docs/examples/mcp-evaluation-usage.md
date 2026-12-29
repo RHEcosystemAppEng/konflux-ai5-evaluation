@@ -3,14 +3,16 @@
 This guide shows how to add the MCP server evaluation tasks to the Konflux
 build pipelines of an MCP server repository. The evaluation deploys the freshly
 built image into a short-lived namespace on a shared test cluster, evaluates
-it, and publishes the results.
+it, and publishes the results. The MCP evaluators run on the test cluster,
+under an identity owned by its maintainers, so your pipeline never sees the
+evaluation credentials; it requests the evaluation and receives the results.
 
 It covers the two Pipelines-as-Code pipelines every Konflux component has:
 
-| Pipeline | Triggered by | Static eval | Conformance eval | Behavioral eval |
-|----------|--------------|-------------|------------------|-----------------|
-| [Pull-request pipeline](#pull-request-pipeline) | A pull/merge request targeting `main` | Always | Always | Only if the open PR carries the `mcpchecker` label |
-| [Push pipeline](#push-pipeline) | A push (merge) to `main` | Always | Always | Only if the merged PR carries the `mcpchecker` label |
+| Pipeline | Triggered by | Static eval | Conformance eval | Behavioral eval | Compass publishing |
+|----------|--------------|-------------|------------------|-----------------|--------------------|
+| [Pull-request pipeline](#pull-request-pipeline) | A pull/merge request targeting `main` | Always | Always | Only if the open PR carries the `mcpchecker` label | Always |
+| [Push pipeline](#push-pipeline) | A push (merge) to `main` | Always | Always | Only if the merged PR carries the `mcpchecker` label | Always |
 
 See [What is evaluated](#what-is-evaluated) for what each evaluation checks.
 
@@ -36,7 +38,7 @@ See [What is evaluated](#what-is-evaluated) for what each evaluation checks.
 
 ## What is evaluated
 
-| Tier | Task | Needs deployed server | Uses LLM | Checks |
+| Tier | MCP evaluator | Needs deployed server | Uses LLM | Checks |
 |------|------|-----------------------|----------|--------|
 | Static | `mcp-static-eval-oci-ta` | No | No | Secrets in source (gitleaks), user-code execution (semgrep), license compliance (licensee) |
 | Conformance | `mcp-conformance-eval` | Yes | No | HTTP transport, MCP protocol, schema conformance, tool annotations, rate limiting, OpenAPI conformance |
@@ -62,7 +64,7 @@ init → clone-repository → prefetch-dependencies → build-container → buil
 | `clone-repository` (`git-clone-oci-ta`) | Provides `SOURCE_ARTIFACT` (your source and Helm chart) |
 | `prefetch-dependencies` | Part of the build chain between clone and build |
 | `build-container` | Builds the image |
-| `build-image-index` | Provides `IMAGE_URL` and `IMAGE_DIGEST` of the image to evaluate; every evaluation task runs after it |
+| `build-image-index` | Provides `IMAGE_URL` and `IMAGE_DIGEST` of the image to evaluate; the evaluation tasks run after it |
 
 Any other tasks in your pipeline (security scans, tagging) are independent of
 the evaluation.
@@ -103,7 +105,7 @@ Helm hooks and CRD installation are disabled for the same reason.
 | `mcp-eval-<mcp-server-name>-kubeconfig` | `kubeconfig` | [Test cluster maintainers](#support) | Credentials to access the test cluster. Specific to your MCP server: it can only create and manage namespaces for that server, so each server needs its own |
 | `image-pull-secret` | `.dockerconfigjson` | You | Registry credentials to pull your MCP server image on the test cluster |
 | `git-secret` | `password` (Git API token) | You | Git API token with read-only access to your repository's PRs/MRs, to read their labels |
-| `mcp-endpoints` | `backend-endpoints`, `openapi-endpoints` (both optional) | You | External addresses your MCP server may reach during the evaluation. Without them the evaluation namespace has no external access. See [Network access](#network-access) |
+| `mcp-endpoints` | `backend-endpoints`, `openapi-endpoints`, `openapi-url` (all optional) | You | External addresses your MCP server may reach during the evaluation. Without them the evaluation namespace has no external access. See [Network access](#network-access) |
 
 Token permissions for `git-secret` (read-only is enough, the token never writes):
 
@@ -133,7 +135,8 @@ oc create secret generic git-secret \
 oc create secret generic mcp-endpoints \
   --namespace=<your-tenant-namespace> \
   --from-literal=backend-endpoints='<ip>:<port>[,<ip>:<port>]' \
-  --from-literal=openapi-endpoints='<ip>:<port>[,<ip>:<port>]'
+  --from-literal=openapi-endpoints='<ip>:<port>[,<ip>:<port>]' \
+  --from-literal=openapi-url='https://<ip>:<port>/<path>'
 ```
 
 If your MCP server needs extra runtime credentials (for example backend API
@@ -147,7 +150,7 @@ request to turn on behavioral evaluation for that PR and for the push after it
 merges.
 
 > **WARNING: the behavioral evaluation can be destructive.** Adding the
-> `mcpchecker` label triggers `mcp-behavioral-eval`, which exercises all of the
+> `mcpchecker` label runs the behavioral MCP evaluator, which exercises all of the
 > MCP server's tools using prompts written by an agent. Some tools can change
 > the systems they act on, in unexpected and possibly destructive ways.
 >
@@ -164,16 +167,12 @@ merges.
 
 | Task | Description |
 |------|-------------|
-| `mcp-static-eval` | Scans the source code. Needs no deployed server. |
-| `mcp-conformance-eval` | Probes the deployed server. |
-| `mcp-behavioral-eval` | LLM-driven evaluation; runs only when the PR carries the `mcpchecker` label. |
+| `request-mcp-evaluation` | Asks the test cluster to run the MCP evaluators against your deployed server, waits for them and brings their facts and reports back to your pipeline. The behavioral MCP evaluator runs only when the PR carries the `mcpchecker` label. The facts are published to Compass on every run. |
 
 **Publishing tasks**
 
 | Task | Description |
 |------|-------------|
-| `generate-compass-facts` | Converts the evaluation summaries into Compass fact files. |
-| `publish-to-compass` | Sends the facts to Compass SoundCheck. |
 | `publish-to-oci` | Attaches the report and fact files to the built OCI image. |
 
 **Supporting tasks**
@@ -183,28 +182,20 @@ merges.
 | `check-pr-label` | Looks up the `mcpchecker` label on the PR. |
 | `create-namespace` | Creates a new temporary namespace for the mcp evaluation run on the test cluster. |
 | `deploy-mcp` | Installs your Helm chart with the built image into that namespace. |
-| `wait-ready` | Waits until all Deployments/StatefulSets are rolled out and pods are Ready. |
 | `teardown-namespace` | Cleanup: deletes that namespace on the test cluster. |
 
 ### Flow
 
 ```mermaid
 flowchart TD
-    build[build-image-index<br/>existing] --> static[mcp-static-eval]
-    build --> createNs[create-namespace]
+    build[build-image-index<br/>existing] --> createNs[create-namespace]
     build --> checkLabel[check-pr-label]
 
     createNs --> deploy[deploy-mcp]
-    deploy --> waitReady[wait-ready]
-    waitReady --> conformance[mcp-conformance-eval]
-    waitReady --> behavioral[mcp-behavioral-eval]
-    checkLabel -->|has-label = true| behavioral
+    deploy --> request[request-mcp-evaluation<br/>MCP evaluators on the test cluster]
+    checkLabel -->|has-label| request
 
-    static --> facts[generate-compass-facts]
-    conformance --> facts
-    behavioral --> facts
-    facts --> publishCompass[publish-to-compass]
-    facts --> publishOci[publish-to-oci]
+    request --> publishOci[publish-to-oci]
 
     createNs -.->|finally| teardown[teardown-namespace]
 ```
@@ -215,19 +206,17 @@ Tasks in the same step run in parallel.
 
 | Step | Tasks |
 |------|-------|
-| 1 | `mcp-static-eval`, `check-pr-label`, `create-namespace` |
+| 1 | `check-pr-label`, `create-namespace` |
 | 2 | `deploy-mcp` |
-| 3 | `wait-ready` |
-| 4 | `mcp-conformance-eval`, `mcp-behavioral-eval` |
-| 5 | `generate-compass-facts` |
-| 6 | `publish-to-compass`, `publish-to-oci` |
+| 3 | `request-mcp-evaluation` (waits until the MCP server is ready, runs the MCP evaluators and publishes the facts to Compass) |
+| 4 | `publish-to-oci` |
 | finally | `teardown-namespace` (runs even if the pipeline failed) |
 
 ## Network access
 
 Each evaluation runs in an isolated namespace. Your MCP server can make
 outgoing connections only to DNS, to the other pods of its chart, and to the
-backends you declare. Only the evaluation tasks and the chart's own pods can
+backends you declare. Only the MCP evaluators and the chart's own pods can
 connect to it. Declare what your server needs in the
 optional `mcp-endpoints` Secret in your tenant namespace:
 
@@ -235,8 +224,9 @@ optional `mcp-endpoints` Secret in your tenant namespace:
 |-----|-----------------|---------|
 | `backend-endpoints` | Your MCP server calls a backend outside the cluster. | `192.0.2.10:443` |
 | `openapi-endpoints` | Your OpenAPI spec is hosted outside the MCP server's own Service. A spec served by the MCP Service needs no entry. | `192.0.2.20:443` |
+| `openapi-url` | Your OpenAPI spec is hosted outside the MCP server's own Service. Use the address from `openapi-endpoints`, since the evaluator can reach nothing else. Empty probes well-known paths on the server root (a server publishing no contract fails the check). | `https://192.0.2.20:443/openapi.json` |
 
-Both keys hold comma-separated, literal `IPv4:port` pairs (TCP), for example
+`backend-endpoints` and `openapi-endpoints` hold comma-separated, literal `IPv4:port` pairs (TCP), for example
 `192.0.2.10:443,192.0.2.11:8443`. Resolve hostnames yourself, using the target
 cluster's DNS, before the run. The address and port must be the final
 destination (after any Kubernetes Service translation) and must stay valid for
@@ -283,6 +273,14 @@ Bind under `spec.workspaces`:
     secretName: mcp-eval-<mcp-server-name>-kubeconfig
 ```
 
+Set the PipelineRun's own timeout under `spec`, longer than the
+`request-mcp-evaluation` task's `timeout` (3h30m):
+
+```yaml
+timeouts:
+  pipeline: 4h
+```
+
 ### Shared tasks
 
 Add these under `pipelineSpec.tasks`, after the existing build tasks. The
@@ -290,27 +288,11 @@ YAML is identical for the pull-request and push pipelines.
 
 The MCP server's name is its repository name in Konflux, `{{repo_name}}`. The tasks
 call it `component-name`, so pass `{{repo_name}}` to every `component-name`
-parameter.
+parameter. The test cluster accepts the evaluation request only if
+`component-name` matches the server your kubeconfig was issued for. It is
+also the component name the facts are published under in Compass.
 
 ```yaml
-- name: mcp-static-eval
-  runAfter: [build-image-index]
-  taskRef:
-    resolver: bundles
-    params:
-    - name: name
-      value: mcp-static-eval-oci-ta
-    - name: bundle
-      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-static-eval-oci-ta:0.1.0
-    - name: kind
-      value: task
-  params:
-  - name: SOURCE_ARTIFACT
-    value: $(tasks.clone-repository.results.SOURCE_ARTIFACT)
-  workspaces:
-  - name: reports
-    workspace: mcp-eval
-
 - name: create-namespace
   runAfter: [build-image-index]
   taskRef:
@@ -353,107 +335,30 @@ parameter.
   - name: target-kubeconfig
     workspace: target-kubeconfig
 
-- name: wait-ready
-  runAfter: [deploy-mcp]
+- name: request-mcp-evaluation
+  runAfter: [deploy-mcp, check-pr-label]
+  # Longer than the runner's 3h pipeline timeout
+  timeout: 3h30m
   taskRef:
     resolver: bundles
     params:
     - name: name
-      value: wait-ready
+      value: request-mcp-evaluation
     - name: bundle
-      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/wait-ready:0.1.0
+      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/request-mcp-evaluation:0.1.0
     - name: kind
       value: task
   params:
-  - name: namespace-name
-    value: $(tasks.create-namespace.results.namespace-name)
-  workspaces:
-  - name: target-kubeconfig
-    workspace: target-kubeconfig
-
-- name: mcp-conformance-eval
-  runAfter: [wait-ready]
-  taskRef:
-    resolver: bundles
-    params:
-    - name: name
-      value: mcp-conformance-eval
-    - name: bundle
-      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-conformance-eval:0.1.0
-    - name: kind
-      value: task
-  params:
-  - name: namespace-name
-    value: $(tasks.create-namespace.results.namespace-name)
-  workspaces:
-  - name: reports
-    workspace: mcp-eval
-  - name: target-kubeconfig
-    workspace: target-kubeconfig
-
-- name: mcp-behavioral-eval
-  runAfter: [wait-ready, check-pr-label]
-  when:
-  - input: "$(tasks.check-pr-label.results.has-label)"
-    operator: in
-    values: ["true"]
-  taskRef:
-    resolver: bundles
-    params:
-    - name: name
-      value: mcp-behavioral-eval
-    - name: bundle
-      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-behavioral-eval:0.1.0
-    - name: kind
-      value: task
-  params:
-  - name: namespace-name
-    value: $(tasks.create-namespace.results.namespace-name)
-  - name: pipeline-run-id
-    value: $(context.pipelineRun.name)
   - name: component-name
     value: '{{repo_name}}'
-  workspaces:
-  - name: reports
-    workspace: mcp-eval
-  - name: target-kubeconfig
-    workspace: target-kubeconfig
-
-- name: generate-compass-facts
-  runAfter: [mcp-static-eval, mcp-conformance-eval, mcp-behavioral-eval]
-  taskRef:
-    resolver: bundles
-    params:
-    - name: name
-      value: generate-compass-facts
-    - name: bundle
-      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/generate-compass-facts:0.1.0
-    - name: kind
-      value: task
-  params:
-  # Must match the component name registered in Compass; change it here if it differs.
-  - name: component-name
-    value: '{{repo_name}}'
-  workspaces:
-  - name: reports
-    workspace: mcp-eval
-
-- name: publish-to-compass
-  runAfter: [generate-compass-facts]
-  taskRef:
-    resolver: bundles
-    params:
-    - name: name
-      value: publish-to-compass
-    - name: bundle
-      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/publish-to-compass:0.1.0
-    - name: kind
-      value: task
-  params:
-  - name: namespace-name
+  - name: server-namespace
     value: $(tasks.create-namespace.results.namespace-name)
-  - name: dry-run
-    value: "false"
+  - name: pipeline-run-uid
+    value: $(context.pipelineRun.uid)
+  - name: SOURCE_ARTIFACT
+    value: $(tasks.clone-repository.results.SOURCE_ARTIFACT)
+  - name: has-mcpchecker-label
+    value: $(tasks.check-pr-label.results.has-label)
   workspaces:
   - name: reports
     workspace: mcp-eval
@@ -461,7 +366,7 @@ parameter.
     workspace: target-kubeconfig
 
 - name: publish-to-oci
-  runAfter: [generate-compass-facts]
+  runAfter: [request-mcp-evaluation]
   taskRef:
     resolver: bundles
     params:
@@ -483,8 +388,12 @@ parameter.
     workspace: mcp-eval
 ```
 
-`dry-run: "false"` makes `publish-to-compass` send facts to Compass. Leave the
-param out (the default is `"true"`) to validate the facts without sending them.
+`request-mcp-evaluation` uses `check-pr-label` from the pull-request or push
+section below. The MCP evaluators publish the facts to Compass on every run;
+there is nothing to switch on. Keep the task's `timeout` longer than the
+runner's 3h pipeline timeout, and the PipelineRun's own timeout
+(`spec.timeouts.pipeline`, see [Shared workspaces](#shared-workspaces)) longer
+still, otherwise Tekton stops the task before the results come back.
 
 Add under `pipelineSpec.finally`:
 
@@ -569,14 +478,16 @@ to `main`) fails `check-pr-label`, and with it the PipelineRun.
 
 ## Results
 
-The evaluation tasks do **not** fail when a check fails; a green PipelineRun
-does not mean the server passed. A task fails only when it cannot run, for
-example when the server never becomes ready. The verdicts are published to:
+`request-mcp-evaluation` does **not** fail when a check fails; a green
+PipelineRun does not mean the server passed. It fails only when the MCP
+evaluators cannot run, for example when the server never becomes ready, and
+then prints the reason and the error of the step that failed. The
+verdicts are published to:
 
 | Where | What | Produced by |
 |-------|------|-------------|
 | OCI built image attestation | `reports.tar.gz` evidence artifact (artifact type `application/vnd.agentic-eval.mcp-reports.v1`) containing `summary.json` (overview and verdicts), `reports/` (`static-eval-summary.json`, `conformance-eval-summary.json`, `behavioral-eval-summary.json` when behavioral ran) and `facts/` (Compass fact files). Its digest is in the `report-referrer` result. | `publish-to-oci` |
-| Compass SoundCheck | Check results for your component (only when `dry-run` is `"false"`) | `publish-to-compass` |
+| Compass SoundCheck | Check results for your component, on every run (pull request and push); the latest run wins | `request-mcp-evaluation` (published by the MCP evaluators on the test cluster) |
 
 To see the files saved in the evidence artifact attached to an image, download
 it by its digest using the ORAS CLI. If you do not have ORAS, follow the
@@ -597,25 +508,19 @@ defaults in the table apply.
 
 | Task | Parameter | Default | Purpose |
 |------|-----------|---------|---------|
-| `create-namespace` | `service-port` | `8080` | Port the MCP evaluators use to reach your server. Set the same value as `service-port` on `deploy-mcp-oci-ta` and the evaluation tasks |
+| `create-namespace` | `service-port` | `8080` | Port the MCP evaluators use to reach your server. Set the same value as `service-port` on `deploy-mcp-oci-ta` and `request-mcp-evaluation` |
+| | `mcp-endpoints` | `mcp-endpoints` | Name of your endpoint Secret (see [Network access](#network-access)). Set the same value on `request-mcp-evaluation` |
 | `deploy-mcp-oci-ta` | `helm-chart-path` | `chart` | Chart directory |
 | | `values-test-path` | `values-test.yaml` | Test values file |
 | | `repo-subdir` | `.` | Subdirectory containing the chart, for monorepos |
 | | `image-helm-key` | `image.repository` | Chart value for the image repository |
 | | `image-ref-helm-key` | `image.ref` | Chart value for the image digest/ref |
-| | `image-pull-secret` | `image-pull-secret` | Name of the image pull Secret in your tenant namespace |
+| | `image-pull-secret` | `image-pull-secret` | Name of the image pull Secret. The MCP evaluators can read it only under the default name, so keep the default |
 | | `image-pull-secret-helm-key` | `imagePullSecrets[0].name` | Chart value for the image pull Secret name |
 | | `service-name` / `service-port` | `mcp-server` / `8080` | Service of the deployed server |
-| `wait-ready` | `readiness-timeout` | `120` | Seconds to wait for rollout |
-| `mcp-static-eval-oci-ta` | `allowed-licenses` | `""` | Space-separated SPDX ids (e.g. `"apache-2.0 mit"`) replacing the built-in allow-list |
-| | `source-subdir` | `.` | Subdirectory of the source to scan |
-| `mcp-conformance-eval` | `mcp-path` | `/mcp` | MCP endpoint path |
-| | `openapi-url` | `""` | Explicit OpenAPI contract URL; empty probes well-known paths on the server root (a server publishing no contract fails the check) |
-| | `timeout` / `job-timeout` | `30` / `300` | Per-request and whole-job timeouts (seconds) |
-| | `service-name` / `service-port` | `mcp-server` / `8080` | Service of the deployed server |
-| `mcp-behavioral-eval` | `mcp-path` | `/mcp` | MCP endpoint path |
-| | `job-timeout` | `7200` | Job timeout (seconds) |
-| | `service-name` / `service-port` | `mcp-server` / `8080` | Service of the deployed server |
+| `request-mcp-evaluation` | `service-name` / `service-port` | `mcp-server` / `8080` | Service of the deployed server |
+| | `mcp-path` | `/mcp` | MCP endpoint path |
+| | `mcp-endpoints` | `mcp-endpoints` | Name of your endpoint Secret; its `openapi-endpoints` key is read here (see [Network access](#network-access)) |
 | `check-pr-label` | `git-token-secret-name` / `git-token-secret-key` | `git-secret` / `password` | Secret holding the Git API token |
 
 ## Support

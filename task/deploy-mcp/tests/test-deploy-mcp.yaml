@@ -80,12 +80,9 @@ spec:
           value: "appstudio-pipeline"
         - name: pipeline-sa-namespace
           value: "$(context.pipelineRun.namespace)"
-        - name: llm-agent-secret
-          value: ""
-        - name: llm-judge-secret
-          value: ""
-        - name: compass-secret
-          value: ""
+        # The test namespace stands in for the runner namespace.
+        - name: runner-namespace
+          value: "$(context.pipelineRun.namespace)"
         - name: dns-namespace
           value: "kube-system"
         - name: dns-port
@@ -276,6 +273,10 @@ spec:
                 value: $(params.mcp-url)
               - name: RELEASE_NAME
                 value: $(params.release-name)
+              - name: TEST_NAMESPACE
+                value: $(context.pipelineRun.namespace)
+              - name: CHECK_POD
+                value: check-mcp-$(context.pipelineRun.uid)
             script: |
               #!/bin/bash
               set -e
@@ -301,10 +302,12 @@ spec:
               kubectl get networkpolicy mcp-eval-default-deny -n "$NAMESPACE"
               kubectl wait -n "$NAMESPACE" --for=condition=Available --timeout=120s deployment/test-mcp-server
               MCP_IP=$(kubectl get service test-mcp-server -n "$NAMESPACE" -o jsonpath='{.spec.clusterIP}')
-              kubectl run check-mcp -n "$NAMESPACE" --labels=abevalflow/mcp-client=true --restart=Never \
+              # MCP evaluators connect from the runner namespace (here: the test namespace).
+              trap 'kubectl delete pod "$CHECK_POD" -n "$TEST_NAMESPACE" --ignore-not-found --wait=false' EXIT
+              kubectl run "$CHECK_POD" -n "$TEST_NAMESPACE" --labels=abevalflow/mcp-client=true --restart=Never \
                 --image=registry.access.redhat.com/ubi9/python-312:latest --command -- \
                 python3 -c 'import socket, sys; socket.create_connection((sys.argv[1], 8080), timeout=10).close()' "$MCP_IP"
-              kubectl wait -n "$NAMESPACE" --for=jsonpath='{.status.phase}'=Succeeded --timeout=120s pod/check-mcp
+              kubectl wait -n "$TEST_NAMESPACE" --for=jsonpath='{.status.phase}'=Succeeded --timeout=120s "pod/$CHECK_POD"
 
               if ! kubectl get secret nonexistent-pull-secret -n "${NAMESPACE}"; then
                 echo "FAIL: Secret was not copied to ephemeral namespace"

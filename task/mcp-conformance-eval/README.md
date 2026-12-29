@@ -2,23 +2,38 @@
 
 Black-box deterministic conformance probe against a deployed MCP server.
 No LLM. Probes the server over Streamable HTTP for protocol, schema, and
-HTTP conformance using a three-state model (pass/fail/not_evaluated). Runs
-probes as a Kubernetes Job on the target cluster.
+HTTP conformance using a three-state model (pass/fail/not_evaluated).
+
+The probe runs as a Job in the TaskRun's own namespace and reaches the MCP
+Service in `namespace-name` at
+`http://<service-name>.<namespace-name>.svc:<service-port><mcp-path>`. The Job
+is created with `oc create` and a generated name (`mcp-conformance-eval-<suffix>`),
+which the task uses to follow it and read its logs. The
+probe pod runs as the namespace's `default` ServiceAccount and carries the labels `abevalflow/runner-eval=true`, `abevalflow/run=<runner-pipeline-run-uid>`,
+`abevalflow/server=<component-name>`,
+`abevalflow/server-pipeline-run-uid=<server-pipeline-run-uid>`,
+`abevalflow/mcp-client=true`, and `abevalflow/openapi-access=true`. The Job
+carries the first four labels too.
+
+`oc` uses the TaskRun's in-cluster ServiceAccount, which needs to create Jobs and read pods and pod
+logs in its own namespace.
 
 ## Parameters
 
 | name | description | default value | required |
 |---|---|---|---|
 | mcp-eval-image | MCP eval image with probe dependencies | `quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1` | false |
-| namespace-name | Ephemeral namespace where MCP server is deployed | | true |
+| namespace-name | Ephemeral namespace where the MCP server is deployed | | true |
 | service-name | K8s Service name of deployed MCP server | `mcp-server` | false |
 | service-port | Port MCP server listens on | `8080` | false |
 | timeout | Per-request HTTP timeout (seconds) | `30` | false |
 | job-timeout | Timeout for probe Job (seconds) | `300` | false |
 | openapi-url | Explicit OpenAPI contract URL | `""` | false |
 | mcp-path | URL path suffix for MCP Streamable HTTP endpoint | `/mcp` | false |
+| runner-pipeline-run-uid | Run identifier set as the `abevalflow/run` label on the probe Job and pod; lowercase DNS label, at most 63 characters | | true |
+| component-name | MCP server name, set as the `abevalflow/server` label on the probe Job and pod; lowercase DNS label, at most 63 characters | | true |
+| server-pipeline-run-uid | UID of the MCP owner's PipelineRun that requested the evaluation, set as the `abevalflow/server-pipeline-run-uid` label on the probe Job and pod; lowercase DNS label, at most 63 characters | | true |
 | job-template | Relative path to the Kubernetes Job template (from task directory) | `templates/mcp-conformance-eval-job.yaml` | false |
-| pipeline-run-id | Pipeline run ID for unique job naming; task run UID used if empty | `""` | false |
 
 ## Results
 
@@ -31,7 +46,6 @@ probes as a Kubernetes Job on the target cluster.
 | name | description |
 |---|---|
 | reports | Persistent workspace for report and result output. |
-| target-kubeconfig | Kubeconfig for the target cluster where the MCP server is deployed. |
 
 ## Usage
 
@@ -49,10 +63,14 @@ probes as a Kubernetes Job on the target cluster.
       value: task
   params:
   - name: namespace-name
-    value: $(tasks.create-namespace.results.namespace-name)
+    value: $(params.server-namespace)
+  - name: runner-pipeline-run-uid
+    value: $(context.pipelineRun.uid)
+  - name: component-name
+    value: $(params.component-name)
+  - name: server-pipeline-run-uid
+    value: $(params.pipeline-run-uid)
   workspaces:
   - name: reports
     workspace: shared-workspace
-  - name: target-kubeconfig
-    workspace: target-kubeconfig
 ```

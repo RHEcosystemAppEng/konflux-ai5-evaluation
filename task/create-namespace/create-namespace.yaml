@@ -9,11 +9,12 @@ spec:
     Creates a fresh, network-isolated namespace on the target cluster for an
     MCP server evaluation run, gives the MCP server's ServiceAccount access to
     it, and returns its name in the namespace-name result. All traffic is
-    denied by default. Only DNS, the declared external endpoints, traffic
-    between the chart pods, and connections from the MCP evaluators to the MCP
-    server are allowed. Requires the MCP server's kubeconfig from the target
-    cluster maintainers. The namespace created in this task is removed by the
-    teardown-namespace task from the pipeline's finally block.
+    denied by default. Only DNS, the declared backend endpoints, traffic
+    between the chart pods, and connections from the MCP evaluators in the
+    runner namespace to the MCP server are allowed. Requires the MCP server's
+    kubeconfig from the target cluster maintainers. The namespace created in
+    this task is removed by the teardown-namespace task from the pipeline's
+    finally block.
   params:
     - name: component-name
       type: string
@@ -32,36 +33,16 @@ spec:
       type: string
       default: "mcp-endpoints"
       description: >-
-        MCP owner's Secret in the Konflux TaskRun namespace with optional
-        backend-endpoints and openapi-endpoints keys.
-    - name: llm-agent-secret
+        MCP owner's endpoint Secret, with an optional backend-endpoints key
+        listing the external addresses the MCP server may reach.
+    - name: runner-namespace
       type: string
-      default: "mcp-eval-llm-agent"
-      description: >-
-        Maintainer's target-cluster Secret with egress-endpoints for the
-        behavioral agent. An empty name skips the lookup.
-    - name: llm-judge-secret
-      type: string
-      default: "mcp-eval-llm-judge"
-      description: >-
-        Maintainer's target-cluster Secret with optional egress-endpoints
-        for the behavioral judge. An empty name skips the lookup.
-    - name: compass-secret
-      type: string
-      default: "mcp-eval-compass"
-      description: Target-cluster Compass Secret with an egress-endpoints key; empty skips the lookup.
-    - name: database-secret
-      type: string
-      default: ""
-      description: Target-cluster DB Secret with egress-endpoints. Set when using publish-to-db.
-    - name: secrets-namespace
-      type: string
-      default: "mcp-eval-secrets"
-      description: Namespace of the maintainer-owned Secrets on the target cluster.
+      default: "mcp-eval-runner"
+      description: Namespace on the target cluster where the MCP evaluators run.
     - name: service-port
       type: string
       default: "8080"
-      description: MCP server port the MCP evaluators in the same namespace may connect to.
+      description: MCP server port the MCP evaluators may connect to.
     - name: dns-namespace
       type: string
       default: "openshift-dns"
@@ -111,22 +92,8 @@ spec:
               name: $(params.mcp-endpoints)
               key: backend-endpoints
               optional: true
-        - name: OPENAPI_ENDPOINTS
-          valueFrom:
-            secretKeyRef:
-              name: $(params.mcp-endpoints)
-              key: openapi-endpoints
-              optional: true
-        - name: LLM_AGENT_SECRET
-          value: $(params.llm-agent-secret)
-        - name: LLM_JUDGE_SECRET
-          value: $(params.llm-judge-secret)
-        - name: COMPASS_SECRET
-          value: $(params.compass-secret)
-        - name: DATABASE_SECRET
-          value: $(params.database-secret)
-        - name: SECRETS_NAMESPACE
-          value: $(params.secrets-namespace)
+        - name: RUNNER_NAMESPACE
+          value: $(params.runner-namespace)
         - name: SERVICE_PORT
           value: $(params.service-port)
         - name: DNS_NAMESPACE
@@ -150,40 +117,24 @@ spec:
           echo "ERROR: Invalid DNS namespace" >&2
           exit 1
         fi
-
-        read_target_endpoints() {
-          [ -n "$1" ] || return 0
-          oc get "secret/$1" -n "$SECRETS_NAMESPACE" --ignore-not-found \
-            -o 'jsonpath={.data.egress-endpoints}' | base64 --decode
-        }
-        declare -A ENDPOINT_LISTS=(
-          [BACKEND]="${BACKEND_ENDPOINTS:-}"
-          [OPENAPI]="${OPENAPI_ENDPOINTS:-}"
-        )
-        ENDPOINT_LISTS[LLM]=$(read_target_endpoints "$LLM_AGENT_SECRET")
-        ENDPOINT_LISTS[LLM_JUDGE]=$(read_target_endpoints "$LLM_JUDGE_SECRET")
-        ENDPOINT_LISTS[COMPASS]=$(read_target_endpoints "$COMPASS_SECRET")
-        ENDPOINT_LISTS[DATABASE]=$(read_target_endpoints "$DATABASE_SECRET")
-        if [[ -n "$DATABASE_SECRET" && -z "${ENDPOINT_LISTS[DATABASE]}" ]]; then
-          echo "ERROR: Secret $SECRETS_NAMESPACE/$DATABASE_SECRET must declare egress-endpoints for publish-to-db" >&2
+        if [[ ! "$RUNNER_NAMESPACE" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || ((${#RUNNER_NAMESPACE} > 63)); then
+          echo "ERROR: Invalid runner namespace" >&2
           exit 1
         fi
 
-        declare -A EGRESS_RULES
-        for GROUP in BACKEND LLM LLM_JUDGE COMPASS OPENAPI DATABASE; do
-          PARAMETER="${GROUP}_ENDPOINTS"
-          DESTINATIONS="${ENDPOINT_LISTS[$GROUP]}"
-          EGRESS_RULES[$GROUP]=""
-          [ -n "$DESTINATIONS" ] || continue
+        # The backend list becomes the chart pods' egress policy.
+        EGRESS_RULES=""
+        if [ -n "${BACKEND_ENDPOINTS:-}" ]; then
+          DESTINATIONS="$BACKEND_ENDPOINTS"
           if [[ "$DESTINATIONS" == ,* || "$DESTINATIONS" == *, || "$DESTINATIONS" == *,,* || "$DESTINATIONS" == *$'\n'* ]]; then
-            echo "ERROR: Empty entry or newline in $PARAMETER" >&2
+            echo "ERROR: Empty entry or newline in BACKEND_ENDPOINTS" >&2
             exit 1
           fi
           IFS=',' read -r -a ENDPOINTS <<< "$DESTINATIONS"
           for ENDPOINT in "${ENDPOINTS[@]}"; do
             ENDPOINT=$(printf '%s' "$ENDPOINT" | sed 's/^[[:space:]]*//;s/[[:space:]]*$//')
             if [[ ! "$ENDPOINT" =~ ^(([0-9]{1,3}\.){3}[0-9]{1,3}):([0-9]{1,5})$ ]]; then
-              echo "ERROR: $PARAMETER requires IPv4:port" >&2
+              echo "ERROR: BACKEND_ENDPOINTS requires IPv4:port" >&2
               exit 1
             fi
             ADDRESS="${BASH_REMATCH[1]}"
@@ -191,19 +142,18 @@ spec:
             IFS='.' read -r -a OCTETS <<< "$ADDRESS"
             for OCTET in "${OCTETS[@]}"; do
               if ((10#$OCTET > 255)) || [[ "$OCTET" =~ ^0[0-9]+$ ]]; then
-                echo "ERROR: Invalid IPv4 address in $PARAMETER" >&2
+                echo "ERROR: Invalid IPv4 address in BACKEND_ENDPOINTS" >&2
                 exit 1
               fi
             done
             if ((10#$PORT < 1 || 10#$PORT > 65535)); then
-              echo "ERROR: Invalid port in $PARAMETER" >&2
+              echo "ERROR: Invalid port in BACKEND_ENDPOINTS" >&2
               exit 1
             fi
             printf -v RULE '    - to:\n        - ipBlock:\n            cidr: "%s/32"\n      ports:\n        - protocol: TCP\n          port: %d\n' "$ADDRESS" "$((10#$PORT))"
-            EGRESS_RULES[$GROUP]+="$RULE"
+            EGRESS_RULES+="$RULE"
           done
-        done
-        EGRESS_RULES[LLM]+="${EGRESS_RULES[LLM_JUDGE]}"
+        fi
 
         cat <<EOF > /tmp/network-policies/policies.yaml
         apiVersion: networking.k8s.io/v1
@@ -237,7 +187,7 @@ spec:
         apiVersion: networking.k8s.io/v1
         kind: NetworkPolicy
         metadata:
-          name: mcp-eval-mcp-ingress
+          name: mcp-eval-runner-ingress
         spec:
           podSelector:
             matchLabels:
@@ -245,27 +195,12 @@ spec:
           policyTypes: [Ingress]
           ingress:
             - from:
-                - podSelector:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: $RUNNER_NAMESPACE
+                  podSelector:
                     matchLabels:
                       abevalflow/mcp-client: "true"
-              ports:
-                - protocol: TCP
-                  port: $SERVICE_PORT
-        ---
-        apiVersion: networking.k8s.io/v1
-        kind: NetworkPolicy
-        metadata:
-          name: mcp-eval-evaluator-to-mcp
-        spec:
-          podSelector:
-            matchLabels:
-              abevalflow/mcp-client: "true"
-          policyTypes: [Egress]
-          egress:
-            - to:
-                - podSelector:
-                    matchLabels:
-                      abevalflow/mcp-server: "true"
               ports:
                 - protocol: TCP
                   port: $SERVICE_PORT
@@ -291,32 +226,23 @@ spec:
                       abevalflow/mcp-server: "true"
         EOF
 
-        for GROUP in BACKEND LLM COMPASS OPENAPI DATABASE; do
-          case "$GROUP" in
-            BACKEND) LABEL=mcp-server ;;
-            LLM) LABEL=llm-access ;;
-            COMPASS) LABEL=compass-access ;;
-            OPENAPI) LABEL=openapi-access ;;
-            DATABASE) LABEL=database-access ;;
-          esac
-          RULES="egress: []"
-          if [ -n "${EGRESS_RULES[$GROUP]}" ]; then
-            RULES=$(printf 'egress:\n%s' "${EGRESS_RULES[$GROUP]}")
-          fi
-          cat <<EOF >> /tmp/network-policies/policies.yaml
+        RULES="egress: []"
+        if [ -n "$EGRESS_RULES" ]; then
+          RULES=$(printf 'egress:\n%s' "$EGRESS_RULES")
+        fi
+        cat <<EOF >> /tmp/network-policies/policies.yaml
         ---
         apiVersion: networking.k8s.io/v1
         kind: NetworkPolicy
         metadata:
-          name: mcp-eval-${GROUP,,}-egress
+          name: mcp-eval-backend-egress
         spec:
           podSelector:
             matchLabels:
-              abevalflow/$LABEL: "true"
+              abevalflow/mcp-server: "true"
           policyTypes: [Egress]
           $RULES
         EOF
-        done
 
     - name: create-namespace
       env:

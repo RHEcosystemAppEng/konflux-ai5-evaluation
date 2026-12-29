@@ -44,6 +44,16 @@
 #   summaries produced earlier in the same pipeline run; the task only reads
 #   it to package evidence into an OCI referrer. No source-code build
 #   artifact is passed between pipeline Tasks through this workspace.
+# - task/collect-mcp-eval-results/collect-mcp-eval-results.yaml: its `data` workspace
+#   is the same run workspace; the Task returns the generated
+#   facts and reports to the run namespace in a ConfigMap. No source-code build artifact is passed
+#   through it.
+# - task/request-mcp-evaluation/request-mcp-evaluation.yaml: its `reports`
+#   workspace receives the facts and reports that the MCP evaluators
+#   generated on the target cluster, for publish-to-oci in the same pipeline
+#   run. They are generated output, not a source-code build artifact; the
+#   source reaches the evaluators as the existing Trusted Artifact
+#   (`SOURCE_ARTIFACT`).
 paths:
   - task/aeh-skill-eval/aeh-skill-eval.yaml
   - task/publish-to-oci/publish-to-oci.yaml
@@ -57,6 +67,9 @@ paths:
   - task/teardown-namespace/teardown-namespace.yaml
   - task/mcp-static-eval-oci-ta/mcp-static-eval-oci-ta.yaml
   - task/wait-ready/wait-ready.yaml
+  - task/prepare-mcp-eval-run/prepare-mcp-eval-run.yaml
+  - task/collect-mcp-eval-results/collect-mcp-eval-results.yaml
+  - task/request-mcp-evaluation/request-mcp-evaluation.yaml
 
 workspaces:
   - target-kubeconfig

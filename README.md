@@ -48,6 +48,9 @@ from its digest-pinned bundle with `resourceKind: pipelinerun`.
 | [create-namespace](task/create-namespace/README.md) | 0.1.0 | Creates an ephemeral namespace on a remote cluster for MCP server evaluation |
 | [deploy-mcp](task/deploy-mcp/README.md) | 0.1.0 | Deploys an MCP server into the ephemeral namespace via Helm chart |
 | [deploy-mcp-oci-ta](task/deploy-mcp/README.md#trusted-artifacts-variant) | 0.1.0 | OCI Trusted Artifacts variant of deploy-mcp |
+| [prepare-mcp-eval-run](task/prepare-mcp-eval-run/README.md) | 0.1.0 | Checks server namespace ownership, and allows the run's MCP evaluators egress |
+| [collect-mcp-eval-results](task/collect-mcp-eval-results/README.md) | 0.1.0 | Collects evaluation results, returns them to the server namespace and deletes the run's objects |
+| [request-mcp-evaluation](task/request-mcp-evaluation/README.md) | 0.1.0 | Runs the MCP evaluators in the target cluster's runner, waits for them and unpacks their facts and reports |
 | [wait-ready](task/wait-ready/README.md) | 0.1.0 | Waits for all Deployments/StatefulSets in the namespace to complete rollout |
 | [mcp-static-eval](task/mcp-static-eval/README.md) | 0.1.0 | Static checks (secrets, code execution, license) against MCP server source |
 | [mcp-static-eval-oci-ta](task/mcp-static-eval/README.md#trusted-artifacts-variant) | 0.1.0 | OCI Trusted Artifacts variant of mcp-static-eval |
@@ -71,8 +74,20 @@ Preparation uses the official Konflux `run-script-oci-ta` Task and the approved
 `plugin-pipeline` tools image. The build Pipeline owns the command and result
 wiring.
 
-`publish-to-compass` creates a temporary ConfigMap on the target cluster to
-mount generated fact files into its publishing Job. The task deletes that
+The MCP evaluation tasks run in two places. MCP server owners' Konflux
+pipelines use `create-namespace`, `deploy-mcp-oci-ta`, `check-pr-label`,
+`request-mcp-evaluation`, `publish-to-oci` and `teardown-namespace`; see the
+[MCP evaluation usage guide](docs/examples/mcp-evaluation-usage.md).
+`prepare-mcp-eval-run`, `wait-ready`, `mcp-static-eval-oci-ta`,
+`mcp-conformance-eval`, `mcp-behavioral-eval`, `generate-compass-facts`,
+`publish-to-compass` and `collect-mcp-eval-results` run on the test cluster, in the
+maintainer-owned runner Pipeline
+`mcp-eval-runner` (see the [maintainer guide](docs/examples/mcp-evaluation-maintainers.md#runner-pipeline)), which
+`request-mcp-evaluation` starts. Only the runner holds the LLM and Compass
+credentials.
+
+`publish-to-compass` creates a temporary ConfigMap in the TaskRun's namespace
+to mount generated fact files into its publishing Job. The task deletes that
 ConfigMap after the Job finishes.
 
 ## Publication and validation

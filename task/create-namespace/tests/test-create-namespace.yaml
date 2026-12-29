@@ -1,6 +1,8 @@
 # Tests actual namespace creation using an in-cluster kubeconfig.
-# Verifies labels, RBAC, and actual allowed/blocked network connections.
-# The cluster CNI must enforce NetworkPolicy; a no-op CNI fails these tests.
+# Verifies labels, RBAC, and actual
+# allowed/blocked network connections. The test namespace stands in for the
+# runner namespace (runner-namespace param). The cluster CNI must enforce
+# NetworkPolicy; a no-op CNI fails these tests.
 apiVersion: tekton.dev/v1
 kind: Pipeline
 metadata:
@@ -74,7 +76,7 @@ spec:
               from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
               from threading import Thread
               from time import sleep
-              for port in (8080, 8081, 8082, 8083, 8084, 8085, 8086):
+              for port in (8080, 8083, 8084):
                   server = ThreadingHTTPServer(("0.0.0.0", port), SimpleHTTPRequestHandler)
                   Thread(target=server.serve_forever, daemon=True).start()
               sleep(900)
@@ -85,14 +87,6 @@ spec:
               kubectl create secret generic "$FIXTURE" -n "$TEST_NAMESPACE" \
                 --from-literal=backend-endpoints="$BACKEND_IP:8080" \
                 --from-literal=openapi-endpoints="$BACKEND_IP:8083"
-              kubectl create secret generic "$FIXTURE-llm" -n "$TEST_NAMESPACE" \
-                --from-literal=egress-endpoints="$BACKEND_IP:8081"
-              kubectl create secret generic "$FIXTURE-judge" -n "$TEST_NAMESPACE" \
-                --from-literal=egress-endpoints="$BACKEND_IP:8085"
-              kubectl create secret generic "$FIXTURE-compass" -n "$TEST_NAMESPACE" \
-                --from-literal=egress-endpoints="$BACKEND_IP:8082"
-              kubectl create secret generic "$FIXTURE-db" -n "$TEST_NAMESPACE" \
-                --from-literal=egress-endpoints="$BACKEND_IP:8086"
               if kubectl get service dns-default -n openshift-dns >/dev/null 2>&1; then
                 DNS_NAMESPACE=openshift-dns
                 DNS_SERVICE=dns-default
@@ -126,15 +120,7 @@ spec:
           value: "$(context.pipelineRun.namespace)"
         - name: mcp-endpoints
           value: network-fixture-$(context.pipelineRun.uid)
-        - name: llm-agent-secret
-          value: network-fixture-$(context.pipelineRun.uid)-llm
-        - name: llm-judge-secret
-          value: network-fixture-$(context.pipelineRun.uid)-judge
-        - name: compass-secret
-          value: network-fixture-$(context.pipelineRun.uid)-compass
-        - name: database-secret
-          value: network-fixture-$(context.pipelineRun.uid)-db
-        - name: secrets-namespace
+        - name: runner-namespace
           value: $(context.pipelineRun.namespace)
         - name: dns-namespace
           value: "$(tasks.setup-network-fixture.results.dns-namespace)"
@@ -168,6 +154,8 @@ spec:
             env:
               - name: NAMESPACE_NAME
                 value: $(params.namespace-name)
+              - name: BACKEND_IP
+                value: $(params.backend-ip)
             script: |
               #!/bin/bash
               set -e
@@ -222,6 +210,30 @@ spec:
               fi
               echo "NetworkPolicy permissions verified: create only"
 
+              # Evaluator egress (LLM, Compass, OpenAPI) is set up in the runner
+              # namespace, so the server namespace only has these policies.
+              POLICIES=$(kubectl get networkpolicy -n "${NAMESPACE_NAME}" \
+                -o jsonpath='{range .items[*]}{.metadata.name}{"\n"}{end}' | sort | tr '\n' ' ')
+              EXPECTED="mcp-eval-backend-egress mcp-eval-chart-internal mcp-eval-default-deny mcp-eval-dns mcp-eval-runner-ingress "
+              if [ "$POLICIES" != "$EXPECTED" ]; then
+                echo "FAIL: Unexpected NetworkPolicies: ${POLICIES}"
+                exit 1
+              fi
+              for SUFFIX in llm-egress compass-egress openapi-egress; do
+                if [[ " $POLICIES" == *"-${SUFFIX} "* ]]; then
+                  echo "FAIL: Found a *-${SUFFIX} NetworkPolicy"
+                  exit 1
+                fi
+              done
+              echo "NetworkPolicies verified: ${POLICIES}"
+
+              # openapi-endpoints in the Secret is not this task's concern
+              if kubectl get configmap mcp-eval-endpoints -n "${NAMESPACE_NAME}" >/dev/null 2>&1; then
+                echo "FAIL: found a mcp-eval-endpoints ConfigMap"
+                exit 1
+              fi
+              echo "no endpoints ConfigMap, as expected"
+
           - name: check-network
             image: bitnami/kubectl:latest
             env:
@@ -233,6 +245,9 @@ spec:
                 value: $(params.dns-service-port)
               - name: TEST_NAMESPACE
                 value: $(context.pipelineRun.namespace)
+              # Must match OTHER_NS in pre-apply-task-hook.sh
+              - name: OTHER_NAMESPACE
+                value: $(context.pipelineRun.namespace)-other
               - name: FIXTURE
                 value: network-fixture-$(context.pipelineRun.uid)
             script: |
@@ -255,22 +270,29 @@ spec:
               kubectl run mcp-peer -n "$NAMESPACE_NAME" --labels=abevalflow/mcp-server=true \
                 --image=registry.access.redhat.com/ubi9/python-312:latest --restart=Never --command -- \
                 python3 -c 'import time; time.sleep(900)'
-              # Same access labels as the Job templates. The outsider's labels are
-              # not "true", so they open nothing.
-              for ROLE in behavioral conformance publisher db-writer outsider unlabeled; do
+              # Evaluator labels in the server namespace open nothing: the MCP
+              # evaluators run in the runner namespace.
+              for ROLE in run-client unlabeled; do
                 case "$ROLE" in
-                  behavioral) LABELS=("--labels=abevalflow/mcp-client=true,abevalflow/llm-access=true") ;;
-                  conformance) LABELS=("--labels=abevalflow/mcp-client=true,abevalflow/openapi-access=true") ;;
-                  publisher) LABELS=("--labels=abevalflow/compass-access=true") ;;
-                  db-writer) LABELS=("--labels=abevalflow/database-access=true") ;;
-                  outsider) LABELS=("--labels=abevalflow/mcp-client=false,abevalflow/llm-access=false") ;;
+                  run-client) LABELS=("--labels=abevalflow/mcp-client=true,abevalflow/llm-access=true,abevalflow/openapi-access=true,abevalflow/compass-access=true") ;;
                   unlabeled) LABELS=() ;;
                 esac
                 kubectl run "$ROLE" -n "$NAMESPACE_NAME" "${LABELS[@]}" \
                   --image=registry.access.redhat.com/ubi9/python-312:latest --restart=Never --command -- \
                   python3 -c 'import time; time.sleep(900)'
               done
+              # The fixture pod in the runner (test) namespace is an MCP client.
+              # The same client in another namespace, and an unlabeled pod in the
+              # runner namespace, must not reach the MCP server.
+              kubectl run "$FIXTURE" -n "$OTHER_NAMESPACE" --labels=abevalflow/mcp-client=true \
+                --image=registry.access.redhat.com/ubi9/python-312:latest --restart=Never --command -- \
+                python3 -c 'import time; time.sleep(900)'
+              kubectl run "$FIXTURE-unlabeled" -n "$TEST_NAMESPACE" \
+                --image=registry.access.redhat.com/ubi9/python-312:latest --restart=Never --command -- \
+                python3 -c 'import time; time.sleep(900)'
               kubectl wait -n "$NAMESPACE_NAME" --for=condition=Ready pod --all --timeout=180s
+              kubectl wait -n "$OTHER_NAMESPACE" --for=condition=Ready "pod/$FIXTURE" --timeout=180s
+              kubectl wait -n "$TEST_NAMESPACE" --for=condition=Ready "pod/$FIXTURE-unlabeled" --timeout=180s
               kubectl expose pod mcp -n "$NAMESPACE_NAME" --port=8080 --target-port=8080
               MCP_IP=$(kubectl get pod mcp -n "$NAMESPACE_NAME" -o jsonpath='{.status.podIP}')
 
@@ -278,7 +300,7 @@ spec:
               # undeclared port. Blocked requests cannot pass due to a dead server.
               kubectl exec -i -n "$TEST_NAMESPACE" "$FIXTURE" -- python3 - "$BACKEND_IP" <<'PY'
               import socket, sys, time
-              for port in (8080, 8081, 8082, 8083, 8084, 8085, 8086):
+              for port in (8080, 8083, 8084):
                   for attempt in range(20):
                       try:
                           with socket.create_connection((sys.argv[1], port), timeout=2):
@@ -289,13 +311,14 @@ spec:
                           time.sleep(1)
               PY
 
-              for ROLE in mcp mcp-peer behavioral conformance publisher db-writer outsider unlabeled cross-namespace; do
+              for ROLE in mcp mcp-peer run-client unlabeled runner runner-unlabeled other-namespace; do
                 POD="$ROLE"
                 SOURCE_NAMESPACE="$NAMESPACE_NAME"
-                if [ "$ROLE" = cross-namespace ]; then
-                  POD="$FIXTURE"
-                  SOURCE_NAMESPACE="$TEST_NAMESPACE"
-                fi
+                case "$ROLE" in
+                  runner) POD="$FIXTURE"; SOURCE_NAMESPACE="$TEST_NAMESPACE" ;;
+                  runner-unlabeled) POD="$FIXTURE-unlabeled"; SOURCE_NAMESPACE="$TEST_NAMESPACE" ;;
+                  other-namespace) POD="$FIXTURE"; SOURCE_NAMESPACE="$OTHER_NAMESPACE" ;;
+                esac
                 kubectl exec -i -n "$SOURCE_NAMESPACE" "$POD" -- \
                   python3 - "$BACKEND_IP" "$MCP_IP" "$ROLE" "mcp.$NAMESPACE_NAME.svc.cluster.local" "$DNS_SERVICE_PORT" <<'PY'
               import socket, sys, time
@@ -317,23 +340,16 @@ spec:
                   print(f"PASS {role}: {host}:{port}, allowed={allowed}", flush=True)
 
               checks = {
-                  "mcp": [(backend, 8080, True), (backend, 8081, False),
-                          (backend, 8082, False), (backend, 8083, False), (backend, 8084, False), (backend, 8086, False)],
+                  "mcp": [(backend, 8080, True), (backend, 8083, False), (backend, 8084, False)],
                   "mcp-peer": [(mcp, 8080, True), (mcp, 8081, True), (backend, 8084, False)],
-                  "behavioral": [(mcp, 8080, True), (backend, 8081, True),
-                                 (backend, 8085, True), (backend, 8084, False),
-                                 (backend, 8080, False), (backend, 8082, False), (mcp, 8081, False)],
-                  "conformance": [(mcp, 8080, True), (backend, 8083, True), (backend, 8082, False),
-                                  (backend, 8081, False), (backend, 8084, False), (backend, 8085, False)],
-                  "publisher": [(backend, 8082, True), (mcp, 8080, False),
-                                (backend, 8081, False), (backend, 8086, False)],
-                  "db-writer": [(backend, 8086, True), (backend, 8082, False), (backend, 8084, False)],
-                  "outsider": [(mcp, 8080, False), (backend, 8080, False), (backend, 8081, False)],
-                  "unlabeled": [(backend, 8080, False)],
-                  "cross-namespace": [(mcp, 8080, False)],
+                  "run-client": [(mcp, 8080, False), (backend, 8080, False),
+                                 (backend, 8083, False), (backend, 8084, False)],
+                  "unlabeled": [(mcp, 8080, False), (backend, 8080, False)],
+                  "runner": [(mcp, 8080, True), (mcp_dns, 8080, True), (mcp, 8081, False)],
+                  "runner-unlabeled": [(mcp, 8080, False)],
+                  "other-namespace": [(mcp, 8080, False)],
               }
-              if role in ("behavioral", "conformance"):
-                  checks[role].append((mcp_dns, 8080, True))
+              }
               for host, port, allowed in checks[role]:
                   check_connection(host, port, allowed)
 
@@ -356,14 +372,16 @@ spec:
             env:
               - name: TEST_NAMESPACE
                 value: $(context.pipelineRun.namespace)
+              - name: OTHER_NAMESPACE
+                value: $(context.pipelineRun.namespace)-other
               - name: FIXTURE
                 value: network-fixture-$(context.pipelineRun.uid)
             script: |
               #!/bin/bash
               set -euo pipefail
               kubectl delete -n "$TEST_NAMESPACE" --ignore-not-found --wait=false \
-                "pod/$FIXTURE" "secret/$FIXTURE" "secret/$FIXTURE-llm" "secret/$FIXTURE-judge" \
-                "secret/$FIXTURE-compass" "secret/$FIXTURE-db"
+                "pod/$FIXTURE" "pod/$FIXTURE-unlabeled" "secret/$FIXTURE"
+              kubectl delete -n "$OTHER_NAMESPACE" --ignore-not-found --wait=false "pod/$FIXTURE"
     - name: cleanup-namespace
       params:
         - name: namespace-name

@@ -67,7 +67,9 @@ data:
   .dockerconfigjson: e30=
 EOF
 
-# Grant secret read access to specific secrets (matches production mcp-eval-llm-reader pattern)
+# Grant secret read access to specific secrets (matches production mcp-eval-llm-reader pattern),
+# and let the test run its MCP client pod in the test namespace, which stands
+# in for the runner namespace.
 kubectl apply -f - <<EOF
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -83,6 +85,9 @@ rules:
   - apiGroups: [""]
     resources: ["pods", "pods/log"]
     verbs: ["get", "list"]
+  - apiGroups: [""]
+    resources: ["pods"]
+    verbs: ["create", "delete"]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: RoleBinding
@@ -137,9 +142,6 @@ rules:
   - apiGroups: [""]
     resources: ["pods/log", "events"]
     verbs: ["get", "list"]
-  - apiGroups: [""]
-    resources: ["pods/exec"]
-    verbs: ["create"]
 EOF
 
 echo "Pre-requirements setup complete for namespace: $TEST_NS"

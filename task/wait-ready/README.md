@@ -5,6 +5,10 @@ complete rollout, then verifies every pod is Ready. Fails if no workloads
 appear, rollout doesn't complete within the timeout, or pods are in an
 error state.
 
+`oc` uses the TaskRun's in-cluster ServiceAccount, which needs `get`, `list` and `watch` on Deployments, StatefulSets and pods in
+`namespace-name` (`oc rollout status` and `oc wait` watch them), and `list`
+on events there (printed when the wait times out).
+
 ## Parameters
 
 | name | description | default value | required |
@@ -18,17 +22,11 @@ error state.
 |---|---|
 | ready-status | `ready` if all workloads are healthy; not written on failure. |
 
-## Workspaces
-
-| name | description |
-|---|---|
-| target-kubeconfig | Kubeconfig for the target cluster. |
-
 ## Usage
 
 ```yaml
 - name: wait-ready
-  runAfter: [deploy-mcp]
+  runAfter: [prepare-mcp-eval-run]
   taskRef:
     resolver: bundles
     params:
@@ -40,8 +38,5 @@ error state.
       value: task
   params:
   - name: namespace-name
-    value: $(tasks.create-namespace.results.namespace-name)
-  workspaces:
-  - name: target-kubeconfig
-    workspace: target-kubeconfig
+    value: $(params.server-namespace)
 ```
