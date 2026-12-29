@@ -117,10 +117,6 @@ spec:
           echo "ERROR: Invalid DNS namespace" >&2
           exit 1
         fi
-        if [[ ! "$RUNNER_NAMESPACE" =~ ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$ ]] || ((${#RUNNER_NAMESPACE} > 63)); then
-          echo "ERROR: Invalid runner namespace" >&2
-          exit 1
-        fi
 
         # The backend list becomes the chart pods' egress policy.
         EGRESS_RULES=""

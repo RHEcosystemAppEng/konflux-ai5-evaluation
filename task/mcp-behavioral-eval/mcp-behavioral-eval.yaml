@@ -9,14 +9,14 @@ spec:
     Behavioral evaluation of an MCP server using mcpchecker.
     Runs mcpchecker as a Job with a generated name in the TaskRun's own
     namespace, using the LLM Secrets, and reaches the MCP Service in
-    namespace-name via cross-namespace cluster DNS. oc uses the TaskRun's
+    server-namespace via cross-namespace cluster DNS. oc uses the TaskRun's
     in-cluster ServiceAccount. The Job pod runs as the namespace's default
     ServiceAccount. The generic default
     task suite tests tool correctness, edge-case handling, and
     sensitive data redaction — applicable to any MCP server.
     Suite files and aggregation code are baked into the mcp-eval image.
   params:
-    - name: namespace-name
+    - name: server-namespace
       type: string
       description: Ephemeral namespace where the MCP server is deployed
     - name: service-name
@@ -113,7 +113,7 @@ spec:
       env:
         - name: TASK_NAME
           value: $(context.task.name)
-        - name: JOB_NAMESPACE
+        - name: RUNNER_NAMESPACE
           value: $(context.taskRun.namespace)
         - name: RUNNER_PIPELINE_RUN_UID
           value: $(params.runner-pipeline-run-uid)
@@ -126,7 +126,7 @@ spec:
         - name: JOB_TIMEOUT
           value: $(params.job-timeout)
         - name: MCP_URL
-          value: http://$(params.service-name).$(params.namespace-name).svc:$(params.service-port)$(params.mcp-path)
+          value: http://$(params.service-name).$(params.server-namespace).svc:$(params.service-port)$(params.mcp-path)
         - name: AGENT_SECRET
           value: $(params.llm-agent-secret)
         - name: JUDGE_SECRET
@@ -153,7 +153,7 @@ spec:
 
         # shellcheck disable=SC2016  # envsubst variable spec is intentionally single-quoted
         envsubst \
-          '${JOB_NAMESPACE} ${JOB_TIMEOUT} ${IMAGE} ${MCP_URL} ${AGENT_SECRET} ${JUDGE_SECRET} ${CA_SECRET} ${SUITES_DIR} ${RUNNER_PIPELINE_RUN_UID} ${COMPONENT_NAME} ${SERVER_PIPELINE_RUN_UID}' \
+          '${RUNNER_NAMESPACE} ${JOB_TIMEOUT} ${IMAGE} ${MCP_URL} ${AGENT_SECRET} ${JUDGE_SECRET} ${CA_SECRET} ${SUITES_DIR} ${RUNNER_PIPELINE_RUN_UID} ${COMPONENT_NAME} ${SERVER_PIPELINE_RUN_UID}' \
           < "/opt/${TASK_MODULE}/${JOB_TEMPLATE}" \
           > "$(workspaces.reports.path)/mcp-behavioral-eval-job.yaml"
 
@@ -164,7 +164,7 @@ spec:
     - name: run-mcpchecker-job
       image: registry.redhat.io/openshift4/ose-cli:latest
       env:
-        - name: JOB_NAMESPACE
+        - name: RUNNER_NAMESPACE
           value: $(context.taskRun.namespace)
         - name: JOB_TIMEOUT
           value: $(params.job-timeout)
@@ -174,7 +174,7 @@ spec:
 
         # The template sets generateName: the API server names the Job.
         JOB_NAME=$(oc create -f "$(workspaces.reports.path)/mcp-behavioral-eval-job.yaml" \
-          --namespace="$JOB_NAMESPACE" -o jsonpath='{.metadata.name}')
+          --namespace="$RUNNER_NAMESPACE" -o jsonpath='{.metadata.name}')
         echo "Created mcpchecker Job $JOB_NAME"
 
         # Wait for Job completion
@@ -182,9 +182,9 @@ spec:
         DEADLINE=$((SECONDS + TIMEOUT))
 
         while true; do
-          STATUS=$(oc get job "$JOB_NAME" -n "$JOB_NAMESPACE" \
+          STATUS=$(oc get job "$JOB_NAME" -n "$RUNNER_NAMESPACE" \
             -o jsonpath='{.status.conditions[?(@.type=="Complete")].status}' 2>/dev/null || true)
-          FAILED=$(oc get job "$JOB_NAME" -n "$JOB_NAMESPACE" \
+          FAILED=$(oc get job "$JOB_NAME" -n "$RUNNER_NAMESPACE" \
             -o jsonpath='{.status.conditions[?(@.type=="Failed")].status}' 2>/dev/null || true)
 
           if [ "$STATUS" = "True" ]; then
@@ -207,7 +207,7 @@ spec:
         mkdir -p "$RESULTS_DIR"
 
         RAW_LOGS="$RESULTS_DIR/$(context.task.name)-logs.txt"
-        oc logs "job/$JOB_NAME" -n "$JOB_NAMESPACE" > "$RAW_LOGS" 2>&1 || {
+        oc logs "job/$JOB_NAME" -n "$RUNNER_NAMESPACE" > "$RAW_LOGS" 2>&1 || {
           echo '{"error": "Failed to collect mcpchecker logs", "results": []}' > "$RAW_LOGS"
         }
         echo "=== mcpchecker Job logs ==="

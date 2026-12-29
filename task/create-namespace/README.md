@@ -15,7 +15,7 @@ deployment. Intended to be cleaned up by
 
 The MCP server must be onboarded to the target cluster by its maintainers, who
 provide a kubeconfig for it. Store the kubeconfig as the Secret
-`mcp-eval-<mcp-server-name>-kubeconfig` (key `kubeconfig`) in your Konflux tenant namespace
+`mcp-eval-<mcp-server-name>-kubeconfig` (key `kubeconfig`)
 and mount it as the `target-kubeconfig` workspace.
 
 ## Parameters
@@ -61,7 +61,7 @@ including your `openapi-endpoints`, is set up where they run (see
 [request-mcp-evaluation](../request-mcp-evaluation/README.md)).
 
 Declare the services your MCP server calls in the `backend-endpoints` key of
-the `mcp-endpoints` Secret in your Konflux tenant namespace: a
+the `mcp-endpoints` Secret: a
 comma-separated list of `IPv4:port` pairs (TCP), for example
 `192.0.2.10:443,192.0.2.11:8443`.
 
@@ -73,15 +73,14 @@ Limitations:
 - Endpoints must be outside the cluster. Pods cannot reach other namespaces
   or the cluster nodes, including the cluster API.
 - Pods cannot use host networking.
-- A missing or empty list allows no external access. An invalid entry in
-  either list fails the task.
+- A missing or empty list allows no external access. An invalid entry in the
+  list fails the task.
 
 ## Usage
 
 For local testing, install the updated Task YAML directly. Before bundle-based
 use, the normal release process must publish the revised bundles and refresh
-the digest pins in the usage examples. The pinned bundle in the example below
-predates the `database-secret` parameter.
+the digest pins in the usage examples.
 
 ```yaml
 - name: create-namespace

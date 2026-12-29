@@ -13,7 +13,7 @@ spec:
     (pass / fail / not_evaluated): an unreachable server or a check that cannot
     produce a meaningful signal is reported not_evaluated, never failed.
     Runs as a Job with a generated name in the TaskRun's own namespace and
-    reaches the MCP Service in namespace-name via cross-namespace cluster DNS.
+    reaches the MCP Service in server-namespace via cross-namespace cluster DNS.
     oc uses the TaskRun's in-cluster ServiceAccount. The Job pod runs as the
     namespace's default ServiceAccount.
   params:
@@ -23,7 +23,7 @@ spec:
       description: >-
         MCP eval image with the probe dependencies (httpx, pydantic, pyyaml) and
         the conformance evaluation scripts.
-    - name: namespace-name
+    - name: server-namespace
       type: string
       description: Ephemeral namespace where the MCP server is deployed
     - name: service-name
@@ -97,7 +97,7 @@ spec:
       env:
         - name: TASK_NAME
           value: $(context.task.name)
-        - name: JOB_NAMESPACE
+        - name: RUNNER_NAMESPACE
           value: $(context.taskRun.namespace)
         - name: RUNNER_PIPELINE_RUN_UID
           value: $(params.runner-pipeline-run-uid)
@@ -110,7 +110,7 @@ spec:
         - name: JOB_TIMEOUT
           value: $(params.job-timeout)
         - name: SERVER_URL
-          value: http://$(params.service-name).$(params.namespace-name).svc:$(params.service-port)$(params.mcp-path)
+          value: http://$(params.service-name).$(params.server-namespace).svc:$(params.service-port)$(params.mcp-path)
         - name: TIMEOUT
           value: $(params.timeout)
         - name: OPENAPI_URL
@@ -130,7 +130,7 @@ spec:
 
         # shellcheck disable=SC2016  # envsubst variable spec is intentionally single-quoted
         envsubst \
-          '${JOB_NAMESPACE} ${JOB_TIMEOUT} ${IMAGE} ${SERVER_URL} ${TIMEOUT} ${OPENAPI_URL} ${TASK_MODULE} ${RUNNER_PIPELINE_RUN_UID} ${COMPONENT_NAME} ${SERVER_PIPELINE_RUN_UID}' \
+          '${RUNNER_NAMESPACE} ${JOB_TIMEOUT} ${IMAGE} ${SERVER_URL} ${TIMEOUT} ${OPENAPI_URL} ${TASK_MODULE} ${RUNNER_PIPELINE_RUN_UID} ${COMPONENT_NAME} ${SERVER_PIPELINE_RUN_UID}' \
           < "/opt/${TASK_MODULE}/${JOB_TEMPLATE}" \
           > "$(workspaces.reports.path)/conformance-eval-job.yaml"
 
@@ -141,7 +141,7 @@ spec:
     - name: run-probe-job
       image: registry.redhat.io/openshift4/ose-cli:latest
       env:
-        - name: JOB_NAMESPACE
+        - name: RUNNER_NAMESPACE
           value: $(context.taskRun.namespace)
         - name: JOB_TIMEOUT
           value: $(params.job-timeout)
@@ -151,7 +151,7 @@ spec:
 
         # The template sets generateName: the API server names the Job.
         JOB_NAME=$(oc create -f "$(workspaces.reports.path)/conformance-eval-job.yaml" \
-          --namespace="$JOB_NAMESPACE" -o jsonpath='{.metadata.name}')
+          --namespace="$RUNNER_NAMESPACE" -o jsonpath='{.metadata.name}')
         echo "Created probe Job $JOB_NAME"
 
         RESULTS_DIR="$(workspaces.reports.path)/results"
@@ -162,10 +162,10 @@ spec:
         # completes, so no exec or file copy is needed.
         DEADLINE=$((SECONDS + JOB_TIMEOUT))
         while true; do
-          COMPLETE=$(oc get job "$JOB_NAME" -n "$JOB_NAMESPACE" \
+          COMPLETE=$(oc get job "$JOB_NAME" -n "$RUNNER_NAMESPACE" \
             -o jsonpath='{.status.conditions[?(@.type=="Complete")].status}' \
             2>/dev/null || true)
-          FAILED=$(oc get job "$JOB_NAME" -n "$JOB_NAMESPACE" \
+          FAILED=$(oc get job "$JOB_NAME" -n "$RUNNER_NAMESPACE" \
             -o jsonpath='{.status.conditions[?(@.type=="Failed")].status}' \
             2>/dev/null || true)
 
@@ -184,7 +184,7 @@ spec:
           sleep 10
         done
 
-        oc logs "job/$JOB_NAME" -n "$JOB_NAMESPACE" > "$PROBE_LOG_PATH" 2>&1
+        oc logs "job/$JOB_NAME" -n "$RUNNER_NAMESPACE" > "$PROBE_LOG_PATH" 2>&1
         echo "=== Probe Job logs ==="
         cat "$PROBE_LOG_PATH"
         echo "=== End of probe Job logs ==="

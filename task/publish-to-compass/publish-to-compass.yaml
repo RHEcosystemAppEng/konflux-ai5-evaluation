@@ -25,6 +25,10 @@ spec:
       type: string
       default: "facts"
       description: Workspace-relative directory containing fact payload JSON files.
+    - name: fact-schema
+      type: string
+      default: "compass_fact_schema.json"
+      description: Compass fact JSON Schema filename in /opt/schemas.
     - name: compass-secret
       type: string
       default: "mcp-eval-compass"
@@ -85,7 +89,7 @@ spec:
       env:
         - name: TASK_NAME
           value: $(context.task.name)
-        - name: JOB_NAMESPACE
+        - name: RUNNER_NAMESPACE
           value: $(context.taskRun.namespace)
         - name: RUNNER_PIPELINE_RUN_UID
           value: $(params.runner-pipeline-run-uid)
@@ -133,7 +137,7 @@ spec:
         # after creating it.
         # shellcheck disable=SC2016  # envsubst needs literal ${var} in single quotes
         envsubst \
-          '${JOB_NAMESPACE} ${JOB_TIMEOUT} ${IMAGE} ${COMPASS_SECRET} ${CA_SECRET} ${DRY_RUN} ${TASK_MODULE} ${RUNNER_PIPELINE_RUN_UID} ${COMPONENT_NAME} ${SERVER_PIPELINE_RUN_UID}' \
+          '${RUNNER_NAMESPACE} ${JOB_TIMEOUT} ${IMAGE} ${COMPASS_SECRET} ${CA_SECRET} ${DRY_RUN} ${TASK_MODULE} ${RUNNER_PIPELINE_RUN_UID} ${COMPONENT_NAME} ${SERVER_PIPELINE_RUN_UID} ${FACT_SCHEMA}' \
           < "/opt/${TASK_MODULE}/${JOB_TEMPLATE}" \
           > "$(workspaces.reports.path)/compass-publish-job.yaml"
 
@@ -143,7 +147,7 @@ spec:
     - name: run-publish-job
       image: registry.redhat.io/openshift4/ose-cli:latest
       env:
-        - name: JOB_NAMESPACE
+        - name: RUNNER_NAMESPACE
           value: $(context.taskRun.namespace)
         - name: RUNNER_PIPELINE_RUN_UID
           value: $(params.runner-pipeline-run-uid)
@@ -161,13 +165,12 @@ spec:
         #!/usr/bin/env bash
         set -euo pipefail
 
-        # Delete the Job and the facts ConfigMap this TaskRun created on every
-        # exit path; the runner namespace is shared, so nothing must be left
-        # behind. The names are empty until each object is created.
-        JOB_NAME=""
+        # Delete the facts ConfigMap this TaskRun created on every exit path;
+        # it has no TTL backstop, and the runner namespace is shared. The
+        # name is empty until the ConfigMap is created. The publish Job is
+        # left for its ttlSecondsAfterFinished and the results collection.
         CONFIGMAP_NAME=""
-        trap 'if [ -n "$JOB_NAME" ]; then oc delete job "$JOB_NAME" -n "$JOB_NAMESPACE" --ignore-not-found=true > /dev/null 2>&1 || true; fi
-          if [ -n "$CONFIGMAP_NAME" ]; then oc delete configmap "$CONFIGMAP_NAME" -n "$JOB_NAMESPACE" --ignore-not-found=true > /dev/null 2>&1 || true; fi' EXIT
+        trap 'if [ -n "$CONFIGMAP_NAME" ]; then oc delete configmap "$CONFIGMAP_NAME" -n "$RUNNER_NAMESPACE" --ignore-not-found=true > /dev/null 2>&1 || true; fi' EXIT
 
         FACTS_DIR="$(workspaces.reports.path)/$FACTS_DIR"
 
@@ -181,13 +184,13 @@ spec:
         # Job that mounts it.
         CONFIGMAP_NAME=$(oc create configmap mcp-eval-facts \
           --from-file="$FACTS_DIR" \
-          --namespace="$JOB_NAMESPACE" \
+          --namespace="$RUNNER_NAMESPACE" \
           --dry-run=client -o yaml \
           | oc label --local -f - "abevalflow/run=$RUNNER_PIPELINE_RUN_UID" "abevalflow/server=$COMPONENT_NAME" \
             "abevalflow/server-pipeline-run-uid=$SERVER_PIPELINE_RUN_UID" -o yaml \
           | oc patch --local -f - --type=json -o yaml -p \
             '[{"op": "remove", "path": "/metadata/name"}, {"op": "add", "path": "/metadata/generateName", "value": "mcp-eval-facts-"}]' \
-          | oc create -f - --namespace="$JOB_NAMESPACE" -o jsonpath='{.metadata.name}')
+          | oc create -f - --namespace="$RUNNER_NAMESPACE" -o jsonpath='{.metadata.name}')
         echo "Created ConfigMap $CONFIGMAP_NAME"
 
         JOB_MANIFEST=$(< "$(workspaces.reports.path)/compass-publish-job.yaml")
@@ -195,22 +198,22 @@ spec:
         JOB_MANIFEST="${JOB_MANIFEST//'${CONFIGMAP_NAME}'/$CONFIGMAP_NAME}"
         # The template sets generateName: the API server names the Job.
         JOB_NAME=$(printf '%s\n' "$JOB_MANIFEST" \
-          | oc create -f - --namespace="$JOB_NAMESPACE" -o jsonpath='{.metadata.name}')
+          | oc create -f - --namespace="$RUNNER_NAMESPACE" -o jsonpath='{.metadata.name}')
         echo "Created publish Job $JOB_NAME"
 
         # Wait for completion
         DEADLINE=$((SECONDS + JOB_TIMEOUT))
         while true; do
-          COMPLETE=$(oc get job "$JOB_NAME" -n "$JOB_NAMESPACE" \
+          COMPLETE=$(oc get job "$JOB_NAME" -n "$RUNNER_NAMESPACE" \
             -o jsonpath='{.status.conditions[?(@.type=="Complete")].status}' \
             2>/dev/null || true)
-          FAILED=$(oc get job "$JOB_NAME" -n "$JOB_NAMESPACE" \
+          FAILED=$(oc get job "$JOB_NAME" -n "$RUNNER_NAMESPACE" \
             -o jsonpath='{.status.conditions[?(@.type=="Failed")].status}' \
             2>/dev/null || true)
 
           if [ "$COMPLETE" = "True" ]; then
             echo "Publish Job completed"
-            oc logs "job/$JOB_NAME" -n "$JOB_NAMESPACE" 2>&1 || true
+            oc logs "job/$JOB_NAME" -n "$RUNNER_NAMESPACE" 2>&1 || true
             if [ "$DRY_RUN" = "false" ]; then
               echo -n "published" > "$(results.publish-status.path)"
             else
@@ -220,13 +223,13 @@ spec:
           fi
           if [ "$FAILED" = "True" ]; then
             echo "ERROR: Publish Job failed"
-            oc logs "job/$JOB_NAME" -n "$JOB_NAMESPACE" 2>&1 || true
+            oc logs "job/$JOB_NAME" -n "$RUNNER_NAMESPACE" 2>&1 || true
             echo -n "failed" > "$(results.publish-status.path)"
             exit 1
           fi
           if [ "$SECONDS" -ge "$DEADLINE" ]; then
             echo "ERROR: Publish Job timed out after ${JOB_TIMEOUT}s"
-            oc logs "job/$JOB_NAME" -n "$JOB_NAMESPACE" 2>&1 || true
+            oc logs "job/$JOB_NAME" -n "$RUNNER_NAMESPACE" 2>&1 || true
             echo -n "failed" > "$(results.publish-status.path)"
             exit 1
           fi

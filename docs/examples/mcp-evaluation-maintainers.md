@@ -832,7 +832,7 @@ spec:
           - name: kind
             value: task
       params:
-        - name: namespace-name
+        - name: server-namespace
           value: $(params.server-namespace)
         - name: service-name
           value: $(params.service-name)
@@ -869,7 +869,7 @@ spec:
           - name: kind
             value: task
       params:
-        - name: namespace-name
+        - name: server-namespace
           value: $(params.server-namespace)
         - name: service-name
           value: $(params.service-name)

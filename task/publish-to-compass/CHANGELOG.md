@@ -10,5 +10,5 @@
 
 - Initial version.
 - Dry-run and live publication of fact payloads to Compass SoundCheck.
-- Task-owned Compass fact schema and validation module.
+- Fact validation against the Compass fact schema.
 - Runs as a Job in the TaskRun's own namespace.

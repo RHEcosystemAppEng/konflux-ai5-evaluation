@@ -43,7 +43,7 @@ spec:
       taskRef:
         name: mcp-conformance-eval
       params:
-        - name: namespace-name
+        - name: server-namespace
           value: $(context.pipelineRun.namespace)-mcp-stub
         - name: service-name
           value: "mock-mcp-server"

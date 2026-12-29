@@ -17,8 +17,9 @@ carries the labels `abevalflow/runner-eval=true`, `abevalflow/run=<runner-pipeli
 `oc` uses the TaskRun's in-cluster ServiceAccount, which needs to create
 ConfigMaps and Jobs and read pods and pod logs in its own namespace.
 
-The task owns its Compass fact validator and fact
-schema; it does not import generation code. Publishing defaults to dry-run
+The task owns its Compass fact validator; the fact schema
+comes from the shared `/opt/schemas` in the image. The task does not import
+generation code. Publishing defaults to dry-run
 mode.
 
 ## Parameters
@@ -27,6 +28,7 @@ mode.
 |---|---|---|---|
 | mcp-eval-image | Image containing the publisher code and Job template | `quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1` | false |
 | facts-dir | Workspace-relative directory containing fact payload JSON files | `facts` | false |
+| fact-schema | Compass fact JSON Schema filename in `/opt/schemas` | `compass_fact_schema.json` | false |
 | compass-secret | Secret containing `api-key` and `compass-url` | `mcp-eval-compass` | false |
 | ca-secret | Secret containing `ca.crt` for internal Compass endpoints; optional at runtime | `mcp-eval-ca` | false |
 | dry-run | Set to `false` to publish; otherwise only report intended POSTs | `true` | false |
