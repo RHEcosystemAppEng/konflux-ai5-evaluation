@@ -216,7 +216,7 @@ spec:
     type: string
   - name: label-task-bundle
     type: string
-    description: Approved digest-pinned check-pr-label Task bundle (0.3.0 or later).
+    description: Approved digest-pinned check-pr-label Task bundle supporting plugin tier selection and mirror-source.
   - name: mirror-source
     type: string
     default: ''
