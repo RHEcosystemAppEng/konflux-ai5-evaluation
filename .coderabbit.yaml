@@ -7,6 +7,13 @@ reviews:
     enabled: false
   high_level_summary: true
   high_level_summary_in_walkthrough: true
+  collapse_walkthrough: false
+  sequence_diagrams: true
+  high_level_summary_instructions: |-
+    Lead with "Architecture & Flow Impact". Check the diff against the PR's
+    purpose and the repository layout in README.md. Summarize changes to
+    execution flow, caller contracts, or owner setup. Flag unmet prerequisites.
+    Call out large or mixed-purpose PRs and suggest a split.
   poem: false
 
   # Description only warns (never blocks). Title and linked-issue checks are
@@ -26,8 +33,8 @@ reviews:
     # Also review PRs targeting branches other than the default branch.
     base_branches:
       - ".*"
-    # 0 disables pause so every push keeps getting reviewed.
-    auto_pause_after_reviewed_commits: 0
+    # Review the opening push and one follow-up, then pause.
+    auto_pause_after_reviewed_commits: 2
     ignore_title_keywords:
       - "wip:"
       - "[WIP]"
@@ -96,9 +103,19 @@ reviews:
         recipe may not translate: hardcoded $(workspaces.source.path)
         usages, new steps touching the source directory, or step ordering
         that conflicts with use-trusted-artifact; and remind the author to
-        regenerate the sibling with hack/generate-ta-tasks.sh. Also check:
-        app.kubernetes.io/version is
-        bumped when behavior changes and matches the top CHANGELOG.md entry;
+        regenerate the sibling with hack/generate-ta-tasks.sh.
+        Compare Tasks with equivalent responsibilities for consistent inputs,
+        results, setup, cleanup, and failure behavior. Apply a shared change
+        to every affected sibling. Require a concrete reason for divergence.
+        Keep each Task focused. Put substantial logic in focused scripts and
+        static values in the owning template. Use component-owned files,
+        explicit inputs, or shared contracts for dependencies.
+        Minimize owner setup. Store each integration's owner-supplied connection
+        settings in one Secret with documented keys. Read them in the consuming
+        Task.
+        Follow the release rules in SHARED-CI.md. Check the Task version and
+        matching changelog when releasing and use Unreleased for user-facing
+        changes held for a later release. Also check:
         every param and result is documented in the description and README;
         steps pin images by digest and set resource limits and a non-root
         securityContext where possible; credentials come from Secrets or
@@ -110,21 +127,23 @@ reviews:
 
     - path: "task/!(*-oci-ta)/CHANGELOG.md"
       instructions: >-
-        Must have a new entry whenever the task YAML changes, with a version
-        matching the task's app.kubernetes.io/version label. Do not nitpick
-        prose.
+        Check that user-facing changes are recorded according to SHARED-CI.md.
+        A release entry must match the Task's app.kubernetes.io/version label.
+        Skip prose polish.
 
     - path: "task/*-oci-ta/CHANGELOG.md"
       instructions: >-
-        Written by hand, not generated. Needs an entry when the behavior of
-        the -oci-ta variant changes, whether from a base task change or a
-        recipe.yaml change, with a version matching the task's
-        app.kubernetes.io/version label. Do not nitpick prose.
+        Written by hand, not generated. Record user-facing behavior changes
+        from the base Task or recipe according to SHARED-CI.md. A release
+        entry must match the Task's app.kubernetes.io/version label. Skip prose
+        polish.
 
     - path: "task/*/README.md"
       instructions: >-
-        Params, results and workspaces listed here must match the task YAML.
-        Flag drift only; skip prose polish.
+        Params, results and workspaces listed here must match the Task YAML.
+        Check that usage examples match the published bundle they reference
+        and include only required inputs and intentional overrides. Skip
+        prose polish.
 
     - path: "task/*/tests/**"
       instructions: >-
@@ -132,13 +151,15 @@ reviews:
         pre-apply-task-hook.sh stubs). Check that tests cover the changed
         behavior including failure paths, that mocks do not hide real
         failures, and that no real credentials or registries are used.
+        Flag duplicate coverage with no distinct failure mode.
 
     - path: "pipelines/**"
       instructions: >-
-        Tekton Pipelines. Check param and result wiring between tasks
-        (names, types, runAfter and when conditions), that task bundles or
-        refs are pinned, and that workspaces are passed consistently.
-        Flag wiring errors that would only fail at runtime.
+        Tekton Pipelines. Verify that Task references are pinned. Check param
+        and result names and types against those Task contracts. Verify
+        runAfter, when conditions, and workspace wiring. Supply shared
+        defaults at the pipeline layer. Flag new required owner inputs and
+        orchestration changes that the existing Task contracts can avoid.
 
     - path: ".tekton/**"
       instructions: >-
@@ -151,7 +172,9 @@ reviews:
       instructions: >-
         Base images must be pinned by tag and digest, final image should
         run as non-root, avoid curl-pipe-to-shell, and clean package
-        manager caches. Flag supply-chain risks; skip style nits.
+        manager caches. Check dependencies against the pinned base image
+        and flag redundant installs or unintended downgrades. Flag
+        supply-chain risks and skip style nits.
 
     - path: "hack/**"
       instructions: >-
@@ -161,8 +184,8 @@ reviews:
 
     - path: "tests/**"
       instructions: >-
-        Python tests for the evaluation tasks. Focus on tests that cannot
-        fail (missing assertions) and flaky external dependencies.
+        Root tests are not run by CI and are being removed. Flag new files
+        added here and suggest Task tests under task/*/tests/ instead.
 
     - path: "docs/**"
       instructions: >-
@@ -171,16 +194,35 @@ reviews:
 
     - path: "README.md"
       instructions: >-
-        The supported-task catalog must list every task under task/ (except
-        generated -oci-ta variants if documented as such). Flag missing or
-        stale entries.
+        Verify that the repository layout reflects current ownership. Check
+        that the catalog lists every base Task and documents generated
+        variants. Flag missing or stale entries.
 
-    - path: "**"
-      instructions: >-
-        This repository is a shared Konflux Tekton task and pipeline catalog
-        for MCP server and agent-skill evaluation. Prefer short reviews:
-        correctness, security and secret leakage first. Do not nitpick
-        formatting or minor wording; yamllint and checkton already run in CI.
+    - path: "{**/*,**/.*,**/.*/**}"
+      instructions: |-
+        Review architecture and scope first. Use README.md to locate ownership.
+        Trace changed calls, results, and artifacts. Check Skills inventory and
+        signed evidence, and MCP service access and trust boundaries in the
+        run namespace. Flag misplaced logic, dependencies on another Task's
+        internals, broken contracts, scope creep, and extra owner setup.
+        Keep docs-only feedback on accuracy and issues introduced by the PR.
+
+        Distinguish success, a valid negative result, and failure to run.
+        Preserve record identity and keep producer contracts independent of
+        storage. Check that credentials come from the owning environment and
+        permissions cover only intended resources. Trace resource IDs from
+        creation through cleanup after failure. For changed policy gates, look
+        for tests of allowed and rejected cases. For changed retryable writes,
+        look for a test that repeats the input and expects one consistent result.
+
+        Every line must justify its presence. Flag settings with no effect,
+        checks that cannot fail under documented guarantees, duplicate cleanup,
+        unused variables, dead code, and needless abstractions wherever they
+        appear.
+
+        Label each finding Blocking or Nit. Prefer a short list of actionable
+        issues. Prioritize correctness, security, and secret exposure. Honor
+        generated and templated file rules. Skip formatting and minor wording.
 
 chat:
   auto_reply: true
@@ -195,3 +237,29 @@ knowledge_base:
     filePatterns:
       - files: "SHARED-CI.md"
         applyTo: "task/**, pipelines/**, .tekton/**, hack/**"
+      - "README.md"
+      - files: "docs/onboarding.md"
+        applyTo: >-
+          pipelines/plugin-component-build/**, pipelines/compass-publication/**,
+          task/check-pr-label/check-pr-label.yaml,
+          task/collect-plugin-context/collect-plugin-context.yaml
+      - files: "task/aeh-skill-eval/README.md"
+        applyTo: >-
+          pipelines/plugin-component-build/**,
+          task/aeh-skill-eval/aeh-skill-eval.yaml, task/aeh-skill-eval/tests/**,
+          task/verify-plugin-evidence/verify-plugin-evidence.yaml
+      - files: "docs/examples/mcp-evaluation-usage.md"
+        applyTo: >-
+          task/check-pr-label/check-pr-label.yaml, task/create-namespace/**,
+          task/deploy-mcp/**, task/deploy-mcp-oci-ta/recipe.yaml,
+          task/wait-ready/**, task/mcp-static-eval/**,
+          task/mcp-static-eval-oci-ta/recipe.yaml, task/mcp-conformance-eval/**,
+          task/mcp-behavioral-eval/**, task/generate-compass-facts/**,
+          task/publish-to-compass/**, task/publish-to-oci/**,
+          task/teardown-namespace/**
+      - files: "docs/examples/mcp-evaluation-maintainers.md"
+        applyTo: >-
+          task/create-namespace/**, task/deploy-mcp/**, task/wait-ready/**,
+          task/mcp-conformance-eval/**, task/mcp-behavioral-eval/**,
+          task/publish-to-compass/**, task/publish-to-db/**,
+          task/teardown-namespace/**

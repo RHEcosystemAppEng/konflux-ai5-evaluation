@@ -72,6 +72,8 @@ flowchart LR
   delete only namespaces labeled with it, and create RoleBindings
   only inside them. One server cannot read or change another server's
   runs.
+- By default, conformance and behavioral Jobs call the MCP Service over plain
+  HTTP within the run namespace, with no MCP endpoint authentication configured.
 - Run namespaces cannot reach the rest of the cluster, and all traffic is
   denied by default; `create-namespace` opens only what the run needs. See
   [Network isolation](#6-network-isolation).

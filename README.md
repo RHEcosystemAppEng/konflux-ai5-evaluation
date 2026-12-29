@@ -7,6 +7,30 @@ Contract integration scenarios, policies, and managed release wiring.
 Task layout, versioning, linting, and integration tests follow `task-repo-shared-ci`.
 [Shared CI setup](SHARED-CI.md)
 
+## Repository layout
+
+- **`task/`** contains versioned Tekton Tasks. Each directory owns its Task
+  definition and the scripts, templates, interface docs, and tests it uses.
+  Trusted Artifacts variants are generated from the base Task and a recipe.
+- **`pipelines/`** composes Tasks for the native per-plugin build and verified
+  Compass publication. **`.tekton/`** defines this repository's Konflux PR and
+  push runs for building and publishing reusable bundles.
+- **`containers/`** builds the MCP runtime images and packages Task-owned code.
+  **`config/` and `schemas/`** own the MCP scorecard and the report and fact
+  contracts shared by the Tasks that produce and consume them.
+- **`task/*/tests/` and `tests/`** contain Task integration tests and Python
+  tests. **`hack/` and `.github/`** contain development and CI tooling.
+- **`docs/`** covers integration, onboarding, and operations. The directory
+  for each Task documents its own parameters, workspaces, and results.
+
+The **Skills** path uses `plugin-component-build` to prepare one plugin and
+pass its package inventory to [`aeh-skill-eval`](task/aeh-skill-eval/README.md).
+The build produces signed evidence for the managed policy and publication flow.
+The **MCP** path provides shared Tasks that consuming pipelines compose for
+source scans, test-cluster deployment, runtime evaluation, and publishing.
+See the [MCP usage guide](docs/examples/mcp-evaluation-usage.md) and
+[maintainer guide](docs/examples/mcp-evaluation-maintainers.md).
+
 ## Build Pipeline
 
 [`plugin-component-build`](pipelines/plugin-component-build/plugin-component-build.yaml)
