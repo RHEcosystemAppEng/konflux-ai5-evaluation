@@ -1,8 +1,12 @@
 # create-namespace task
 
 Creates a fresh ephemeral namespace on the remote target cluster, labeled
-`abevalflow/server=<component-name>`, and grants the ServiceAccount
-`mcp-eval-<component-name>-sa` access to it via a RoleBinding. Installs
+`abevalflow/server=<component-name>`, grants the ServiceAccount
+`mcp-eval-<component-name>-sa` access to it via a RoleBinding, and grants the
+runner's `mcp-eval-runner-sa` (in `runner-namespace`) `get` on the Secret
+named by the `image-pull-secret` param in the namespace via a Role and
+RoleBinding (`mcp-eval-runner-secret-read`), so the MCP evaluators can pull
+the source artifact with the owner's registry credentials. Installs
 default-deny ingress and egress NetworkPolicies in the namespace before
 deployment. Intended to be cleaned up by
 [teardown-namespace](../teardown-namespace/README.md) in the pipeline's
@@ -26,6 +30,7 @@ and mount it as the `target-kubeconfig` workspace.
 | pipeline-run-uid | PipelineRun UID, used in the namespace name and the `abevalflow/run-uid` label; falls back to the TaskRun UID if empty | `""` | false |
 | mcp-endpoints | MCP owner's endpoint Secret, with optional `backend-endpoints` key listing the external addresses the MCP server may reach | `mcp-endpoints` | false |
 | runner-namespace | Namespace on the target cluster where the MCP evaluators run | `mcp-eval-runner` | false |
+| image-pull-secret | Name of the image pull Secret in your Konflux tenant namespace; the runner's ServiceAccount may read exactly this Secret in the ephemeral namespace. Pass the same name to deploy-mcp and request-mcp-evaluation | `image-pull-secret` | false |
 | service-port | MCP server port the MCP evaluators may connect to; match deploy-mcp | `8080` | false |
 | dns-namespace | Namespace of the cluster DNS resolver | `openshift-dns` | false |
 | dns-port | UDP/TCP DNS endpoint port, after Service translation | `5353` | false |

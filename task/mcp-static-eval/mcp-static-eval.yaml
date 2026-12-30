@@ -39,10 +39,18 @@ spec:
   results:
     - name: report-path
       description: Path to the static evaluation summary JSON, relative to the reports workspace root.
+  volumes:
+    # Mounted over the ServiceAccount token path in the scan step so the
+    # untrusted source cannot use the token to call the API.
+    - name: sa-token-mask
+      emptyDir: {}
   steps:
     - name: scan
       image: $(params.mcp-eval-image)
       imagePullPolicy: Always
+      volumeMounts:
+        - name: sa-token-mask
+          mountPath: /var/run/secrets/kubernetes.io/serviceaccount
       # User-controlled params are bound to env vars (Tekton substitutes them as
       # literal strings) instead of inlined into the script, so a value containing
       # shell metacharacters cannot execute in the task pod.

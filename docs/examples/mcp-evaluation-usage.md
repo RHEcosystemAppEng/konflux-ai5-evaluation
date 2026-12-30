@@ -103,7 +103,7 @@ Helm hooks and CRD installation are disabled for the same reason.
 | Secret | Key(s) | Provided by | Purpose |
 |--------|--------|-------------|---------|
 | `mcp-eval-<mcp-server-name>-kubeconfig` | `kubeconfig` | [Test cluster maintainers](#support) | Credentials to access the test cluster. Specific to your MCP server: it can only create and manage namespaces for that server, so each server needs its own |
-| `image-pull-secret` | `.dockerconfigjson` | You | Registry credentials to pull your MCP server image on the test cluster |
+| `image-pull-secret` | `.dockerconfigjson` | You | Registry credentials to pull your MCP server image and its source artifact (both live in the component's image repository, the artifact under a `.git` tag) on the test cluster |
 | `git-secret` | `password` (Git API token) | You | Git API token with read-only access to your repository's PRs/MRs, to read their labels |
 | `mcp-endpoints` | `backend-endpoints`, `openapi-endpoints`, `openapi-url` (all optional) | You | External addresses your MCP server may reach during the evaluation. Without them the evaluation namespace has no external access. See [Network access](#network-access) |
 
@@ -510,12 +510,13 @@ defaults in the table apply.
 |------|-----------|---------|---------|
 | `create-namespace` | `service-port` | `8080` | Port the MCP evaluators use to reach your server. Set the same value as `service-port` on `deploy-mcp-oci-ta` and `request-mcp-evaluation` |
 | | `mcp-endpoints` | `mcp-endpoints` | Name of your endpoint Secret (see [Network access](#network-access)). Set the same value on `request-mcp-evaluation` |
+| | `image-pull-secret` | `image-pull-secret` | Name of the image pull Secret. The runner can read the Secret under this name only; pass the same name on `deploy-mcp-oci-ta` and `request-mcp-evaluation` |
 | `deploy-mcp-oci-ta` | `helm-chart-path` | `chart` | Chart directory |
 | | `values-test-path` | `values-test.yaml` | Test values file |
 | | `repo-subdir` | `.` | Subdirectory containing the chart, for monorepos |
 | | `image-helm-key` | `image.repository` | Chart value for the image repository |
 | | `image-ref-helm-key` | `image.ref` | Chart value for the image digest/ref |
-| | `image-pull-secret` | `image-pull-secret` | Name of the image pull Secret. The MCP evaluators can read it only under the default name, so keep the default |
+| | `image-pull-secret` | `image-pull-secret` | Name of the image pull Secret; set the same value as `image-pull-secret` on `create-namespace` and `request-mcp-evaluation` |
 | | `image-pull-secret-helm-key` | `imagePullSecrets[0].name` | Chart value for the image pull Secret name |
 | | `service-name` / `service-port` | `mcp-server` / `8080` | Service of the deployed server |
 | `request-mcp-evaluation` | `service-name` / `service-port` | `mcp-server` / `8080` | Service of the deployed server |

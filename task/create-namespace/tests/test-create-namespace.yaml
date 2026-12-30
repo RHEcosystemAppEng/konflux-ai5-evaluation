@@ -122,6 +122,8 @@ spec:
           value: network-fixture-$(context.pipelineRun.uid)
         - name: runner-namespace
           value: $(context.pipelineRun.namespace)
+        - name: image-pull-secret
+          value: network-fixture-$(context.pipelineRun.uid)
         - name: dns-namespace
           value: "$(tasks.setup-network-fixture.results.dns-namespace)"
         - name: dns-port
@@ -140,6 +142,8 @@ spec:
           value: $(tasks.setup-network-fixture.results.backend-ip)
         - name: dns-service-port
           value: $(tasks.setup-network-fixture.results.dns-service-port)
+        - name: pull-secret-name
+          value: network-fixture-$(context.pipelineRun.uid)
       taskSpec:
         params:
           - name: namespace-name
@@ -147,6 +151,8 @@ spec:
           - name: backend-ip
             type: string
           - name: dns-service-port
+            type: string
+          - name: pull-secret-name
             type: string
         steps:
           - name: check-namespace
@@ -156,6 +162,8 @@ spec:
                 value: $(params.namespace-name)
               - name: BACKEND_IP
                 value: $(params.backend-ip)
+              - name: PULL_SECRET_NAME
+                value: $(params.pull-secret-name)
             script: |
               #!/bin/bash
               set -e
@@ -191,6 +199,19 @@ spec:
                 exit 1
               fi
               echo "RoleBinding verified successfully"
+
+              echo "Verifying runner secret-read Role in namespace: ${NAMESPACE_NAME}"
+              RUNNER_RULE=$(kubectl get role mcp-eval-runner-secret-read -n "${NAMESPACE_NAME}" -o jsonpath='{.rules[0].resources[0]},{.rules[0].resourceNames[0]},{.rules[0].verbs[0]}')
+              if [ "$RUNNER_RULE" != "secrets,${PULL_SECRET_NAME},get" ]; then
+                echo "FAIL: Unexpected runner secret-read Role rule, got: ${RUNNER_RULE}"
+                exit 1
+              fi
+              RUNNER_SUBJECT=$(kubectl get rolebinding mcp-eval-runner-secret-read-rb -n "${NAMESPACE_NAME}"                 -o jsonpath='{.subjects[0].name}')
+              if [ "$RUNNER_SUBJECT" != "mcp-eval-runner-sa" ]; then
+                echo "FAIL: Unexpected runner secret-read subject, got: ${RUNNER_SUBJECT}"
+                exit 1
+              fi
+              echo "Runner secret-read Role verified successfully"
 
               # The access role may create NetworkPolicies but not change or
               # remove the ones create-namespace installs.

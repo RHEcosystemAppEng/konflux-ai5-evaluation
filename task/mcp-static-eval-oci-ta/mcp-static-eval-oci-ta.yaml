@@ -59,6 +59,8 @@ spec:
         medium: Memory
     - name: workdir
       emptyDir: {}
+    - name: sa-token-mask
+      emptyDir: {}
   workspaces:
     - name: reports
       description: Workspace for persistent report and result output (write
@@ -94,7 +96,7 @@ spec:
         if ! PULL_SECRET=$(oc get secret "$IMAGE_PULL_SECRET" -n "$SERVER_NAMESPACE" \
           -o 'jsonpath={.data.\.dockerconfigjson}'); then
           echo "ERROR: cannot read Secret $IMAGE_PULL_SECRET in $SERVER_NAMESPACE;" \
-            "the runner can only read a Secret named image-pull-secret" >&2
+            "the runner can only read the Secret named by the image-pull-secret param" >&2
           exit 1
         fi
         if [ -z "$PULL_SECRET" ]; then
@@ -123,21 +125,12 @@ spec:
           echo "Using the pull credentials from Secret image-pull-secret"
         fi
         /usr/local/bin/entrypoint use "$SOURCE_ARTIFACT=/var/workdir/source"
-    - name: remove-symlinks
-      image: registry.redhat.io/openshift4/ose-cli:latest
-      volumeMounts:
-        - mountPath: /var/workdir
-          name: workdir
-      script: |
-        #!/bin/bash
-        set -euo pipefail
-        echo "Removing symlinks from extracted source to prevent path traversal"
-        find /var/workdir/source -type l -delete
-        echo "Symlinks removed"
     - name: scan
       image: $(params.mcp-eval-image)
       imagePullPolicy: Always
       volumeMounts:
+        - name: sa-token-mask
+          mountPath: /var/run/secrets/kubernetes.io/serviceaccount
         - mountPath: /var/workdir
           name: workdir
       env:

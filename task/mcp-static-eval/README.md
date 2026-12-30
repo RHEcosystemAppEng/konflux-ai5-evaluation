@@ -44,6 +44,11 @@ Only that step and the `use-trusted-artifact` step mount the volume, and
 `DOCKER_CONFIG`), and deletes it when it ends. When `"false"`, the step uses
 the TaskRun's own credentials.
 
+The `scan` step processes the untrusted source, so the TaskRun's
+ServiceAccount token is masked in it: an empty volume is mounted over
+`/var/run/secrets/kubernetes.io/serviceaccount`, and without the token it
+cannot call the cluster API.
+
 ## Usage
 
 ### Workspace-based (base task)

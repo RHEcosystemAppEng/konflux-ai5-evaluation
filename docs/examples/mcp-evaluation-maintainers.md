@@ -248,9 +248,10 @@ spec:
 ```
 
 The second policy limits RoleBindings to namespaces the server owns, and to
-two kinds: `create-namespace` binding `mcp-eval-ephemeral-access-cr` to the
-server's own ServiceAccount, and charts binding their own Role to
-ServiceAccounts in the same namespace. Without it a ServiceAccount could grant
+three kinds: `create-namespace` binding `mcp-eval-ephemeral-access-cr` to the
+server's own ServiceAccount, `create-namespace` binding the
+`mcp-eval-runner-secret-read` Role to the runner's ServiceAccount, and charts
+binding their own Role to ServiceAccounts in the same namespace. Without it a ServiceAccount could grant
 itself Secret and workload access in `kube-system` or in another server's run
 namespace.
 
@@ -304,7 +305,13 @@ spec:
       (object.roleRef.kind == "Role" &&
         has(object.subjects) && object.subjects.size() > 0 &&
         object.subjects.all(s, s.kind == "ServiceAccount" &&
-          (!has(s.namespace) || s.namespace == request.namespace)))
+          (!has(s.namespace) || s.namespace == request.namespace))) ||
+      (object.roleRef.kind == "Role" &&
+        object.roleRef.name == "mcp-eval-runner-secret-read" &&
+        has(object.subjects) && object.subjects.size() == 1 &&
+        object.subjects[0].kind == "ServiceAccount" &&
+        object.subjects[0].name == "mcp-eval-runner-sa" &&
+        object.subjects[0].namespace == "mcp-eval-runner")
     message: >-
       a server ServiceAccount may only bind mcp-eval-ephemeral-access-cr to
       itself, or a Role to ServiceAccounts in the same namespace
@@ -496,8 +503,10 @@ subjects:
 # - wait-ready waits for the MCP server's Deployments, StatefulSets and pods
 #   (oc rollout status and oc wait need list and watch) and prints events
 #   when it times out
-# - mcp-static-eval-oci-ta reads the owner's pull Secret; only a Secret
-#   named image-pull-secret can be read
+# - mcp-static-eval-oci-ta reads the owner's pull Secret: create-namespace
+#   grants the runner ServiceAccount get on the Secret named by the
+#   owner's image-pull-secret param
+#   in the server namespace only (see the mcp-eval-runner-secret-read Role)
 # - collect-mcp-eval-results creates mcp-eval-results. RBAC cannot
 #   limit create by resourceNames, so create is allowed for any ConfigMap
 #   name; get is limited by name. The
@@ -527,10 +536,6 @@ rules:
   - apiGroups: [""]
     resources: [configmaps]
     verbs: [create]
-  - apiGroups: [""]
-    resources: [secrets]
-    resourceNames: [image-pull-secret]
-    verbs: [get]
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
@@ -746,8 +751,8 @@ spec:
       type: string
       default: image-pull-secret
       description: >-
-        Name of the pull Secret for the source artifact. Only a Secret named
-        image-pull-secret can be read.
+        Name of the pull Secret for the source artifact; the runner can read
+        it only under the name create-namespace granted.
     - name: run-behavioral
       type: string
       default: "false"
@@ -1241,7 +1246,8 @@ This creates:
 | Namespace `mcp-eval-runner` | Holds the runner Pipeline, its runs and the shared Secrets |
 | ServiceAccount `mcp-eval-runner-sa` | Runs the runner's TaskRuns |
 | Role and RoleBinding `mcp-eval-runner` | `mcp-eval-runner-sa` in the runner namespace: evaluator Jobs and their logs, per-run NetworkPolicies, the facts ConfigMaps, cleanup by the `abevalflow/run` label, and listing TaskRuns. It has no access to Secrets |
-| ClusterRole and ClusterRoleBinding `mcp-eval-runner-run-access` | `mcp-eval-runner-sa` in server namespaces: read namespaces, pods, Deployments, StatefulSets and events, `get` Secret `image-pull-secret`, create `mcp-eval-results`. It never deletes anything |
+| ClusterRole and ClusterRoleBinding `mcp-eval-runner-run-access` | `mcp-eval-runner-sa` in server namespaces: read namespaces, pods, Deployments, StatefulSets and events, create `mcp-eval-results`. It never deletes anything |
+| Role and RoleBinding `mcp-eval-runner-secret-read` | Created by `create-namespace` in each server namespace: lets `mcp-eval-runner-sa` `get` the Secret named by the owner's `image-pull-secret` param there and nowhere else |
 | Role and RoleBinding `mcp-eval-runner-requester` | Group `system:serviceaccounts:mcp-eval`: `create` and `get` on PipelineRuns, `get` on TaskRuns and `pods/log` in the runner namespace. No `list`, no Secrets, no pod objects |
 | ResourceQuota `mcp-eval-runner` | Caps PipelineRuns (20) and pods (60) in the runner namespace |
 | NetworkPolicy `mcp-eval-runner-eval-default-deny` | Denies all ingress and egress of evaluator pods (`abevalflow/runner-eval=true`) unless a policy allows it |
@@ -1297,9 +1303,11 @@ one runner PipelineRun.
   created per run and RBAC cannot match a name prefix, so
   `mcp-eval-runner-run-access` is bound cluster-wide: `mcp-eval-runner-sa`
   can read pods, Deployments, StatefulSets and events, and get the named
-  ConfigMaps and Secret, in every namespace. `mcp-eval-runner-write-guard`
+  ConfigMaps, in every namespace. `mcp-eval-runner-write-guard`
   limits its ConfigMap writes; read access cannot be narrowed by admission.
-  Binding the role with a RoleBinding in each server namespace is a follow-up.
+  The pull Secret is the exception: `create-namespace` binds
+  `mcp-eval-runner-secret-read` in each server namespace, so the runner can
+  read `image-pull-secret` only there.
 - **A server can block another server's run.** `pipeline-run-uid` is
   asserted by the owner. A server that knows another server's Konflux
   PipelineRun UID could create `mcp-eval-<that-uid>` first, and the other

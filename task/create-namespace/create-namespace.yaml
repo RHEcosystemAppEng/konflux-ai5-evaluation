@@ -39,6 +39,14 @@ spec:
       type: string
       default: "mcp-eval-runner"
       description: Namespace on the target cluster where the MCP evaluators run.
+    - name: image-pull-secret
+      type: string
+      default: "image-pull-secret"
+      description: >-
+        Name of the image pull Secret in your Konflux tenant namespace. It is
+        copied into the ephemeral namespace under the same name, and the
+        runner's ServiceAccount may read exactly this Secret there. Pass the
+        same name to deploy-mcp and request-mcp-evaluation.
     - name: service-port
       type: string
       default: "8080"
@@ -252,6 +260,10 @@ spec:
           value: $(params.pipeline-sa-name)
         - name: PIPELINE_SA_NAMESPACE
           value: $(params.pipeline-sa-namespace)
+        - name: RUNNER_NAMESPACE
+          value: $(params.runner-namespace)
+        - name: IMAGE_PULL_SECRET
+          value: $(params.image-pull-secret)
       script: |
         #!/usr/bin/env bash
         set -euo pipefail
@@ -295,6 +307,42 @@ spec:
             namespace: $PIPELINE_SA_NAMESPACE
         EOF
         echo "Granted ephemeral access in namespace"
+
+        # Namespaced read access to the pull Secret for the runner's
+        # ServiceAccount: get is limited to a Secret named image-pull-secret,
+        # and only in this namespace, so the runner cannot read other
+        # servers' pull Secrets.
+        cat <<EOF | oc apply -n "$NAMESPACE" -f -
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: Role
+        metadata:
+          name: mcp-eval-runner-secret-read
+          labels:
+            app.kubernetes.io/part-of: abevalflow
+            app.kubernetes.io/name: mcp-eval
+        rules:
+          - apiGroups: [""]
+            resources: [secrets]
+            resourceNames: [$IMAGE_PULL_SECRET]
+            verbs: [get]
+        ---
+        apiVersion: rbac.authorization.k8s.io/v1
+        kind: RoleBinding
+        metadata:
+          name: mcp-eval-runner-secret-read-rb
+          labels:
+            app.kubernetes.io/part-of: abevalflow
+            app.kubernetes.io/name: mcp-eval
+        roleRef:
+          apiGroup: rbac.authorization.k8s.io
+          kind: Role
+          name: mcp-eval-runner-secret-read
+        subjects:
+          - kind: ServiceAccount
+            name: mcp-eval-runner-sa
+            namespace: $RUNNER_NAMESPACE
+        EOF
+        echo "Granted the runner pull-Secret read in namespace"
 
     - name: create-network-policies
       script: |

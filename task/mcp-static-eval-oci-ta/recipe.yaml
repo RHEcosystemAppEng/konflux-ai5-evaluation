@@ -36,6 +36,10 @@ addVolume:
   - name: registry-auth
     emptyDir:
       medium: Memory
+  # Mounted over the ServiceAccount token path in the scan step so the
+  # untrusted source cannot use the token to call the API.
+  - name: sa-token-mask
+    emptyDir: {}
 additionalSteps:
   - at: 0
     name: get-pull-secret
@@ -65,7 +69,7 @@ additionalSteps:
       if ! PULL_SECRET=$(oc get secret "$IMAGE_PULL_SECRET" -n "$SERVER_NAMESPACE" \
         -o 'jsonpath={.data.\.dockerconfigjson}'); then
         echo "ERROR: cannot read Secret $IMAGE_PULL_SECRET in $SERVER_NAMESPACE;" \
-          "the runner can only read a Secret named image-pull-secret" >&2
+          "the runner can only read the Secret named by the image-pull-secret param" >&2
         exit 1
       fi
       if [ -z "$PULL_SECRET" ]; then
@@ -98,17 +102,5 @@ additionalSteps:
         mountPath: /var/workdir
       - name: registry-auth
         mountPath: /registry-auth
-  - at: 2
-    name: remove-symlinks
-    image: registry.redhat.io/openshift4/ose-cli:latest
-    script: |
-      #!/bin/bash
-      set -euo pipefail
-      echo "Removing symlinks from extracted source to prevent path traversal"
-      find /var/workdir/source -type l -delete
-      echo "Symlinks removed"
-    volumeMounts:
-      - name: workdir
-        mountPath: /var/workdir
 replacements:
   workspaces.source.path: /var/workdir/source

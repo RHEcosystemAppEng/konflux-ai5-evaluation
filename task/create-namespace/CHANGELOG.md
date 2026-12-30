@@ -15,3 +15,6 @@
 - Installs NetworkPolicies: default deny, DNS, opt-in backend egress from the
   MCP owner's endpoint Secret, chart internal traffic, and runner ingress for
   the MCP evaluators.
+- Grants the runner's ServiceAccount `get` on the Secret named by the
+  `image-pull-secret` param in the namespace only, for pulling the source
+  artifact.
