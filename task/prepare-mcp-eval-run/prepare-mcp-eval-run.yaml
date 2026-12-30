@@ -23,6 +23,7 @@ spec:
         abevalflow/server label must equal component-name.
     - name: service-port
       type: string
+      default: "8080"
       description: MCP server port the MCP evaluators may connect to.
     - name: runner-pipeline-run-uid
       type: string

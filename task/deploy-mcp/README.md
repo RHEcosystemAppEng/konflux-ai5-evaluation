@@ -3,7 +3,7 @@
 Deploys an MCP server into an ephemeral namespace on the target cluster
 using a Helm chart and test values. The MCP server source repository must
 be pre-cloned into the workspace at the `repo-subdir` location (default
-`mcp-server-repo`). Copies required
+`.`). Copies required
 image pull and credential Secrets from the pipeline namespace to the
 ephemeral namespace before deployment.
 
@@ -32,7 +32,7 @@ RoleBindings in the evaluation namespace and hold the permissions those Roles gr
 | namespace-name | Ephemeral namespace to deploy into | | true |
 | component-image | Built container image from Konflux Snapshot | | true |
 | mcp-eval-image | MCP eval image with Helm and pipeline tooling | `quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1` | false |
-| repo-subdir | Subdirectory in workspace for the cloned MCP server repo | `mcp-server-repo` | false |
+| repo-subdir | Subdirectory in workspace for the cloned MCP server repo | `.` | false |
 | service-name | K8s Service name for the deployed MCP server | `mcp-server` | false |
 | service-port | Port the MCP server listens on | `8080` | false |
 | helm-chart-path | Path to Helm chart in the MCP server repo | `chart` | false |
@@ -54,7 +54,7 @@ RoleBindings in the evaluation namespace and hold the permissions those Roles gr
 
 | name | description |
 |---|---|
-| source | Contains the pre-cloned MCP server repo at `repo-subdir` (default `mcp-server-repo`). |
+| source | Contains the pre-cloned MCP server repo at `repo-subdir` (default `.`). |
 | target-kubeconfig | Kubeconfig for the target cluster. |
 
 ## Secrets

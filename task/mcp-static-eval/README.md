@@ -64,9 +64,6 @@ cannot call the cluster API.
       value: "quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-static-eval:0.1.0@sha256:03f11d3808c1f248773804ee13603f9f4a4f826be47919747e0b3aeba042cff0"
     - name: kind
       value: task
-  params:
-  - name: source-subdir
-    value: "."
   workspaces:
   - name: source
     workspace: shared-workspace
@@ -90,8 +87,6 @@ cannot call the cluster API.
   params:
   - name: SOURCE_ARTIFACT
     value: $(tasks.git-clone.results.SOURCE_ARTIFACT)
-  - name: source-subdir
-    value: "."
   workspaces:
   - name: reports
     workspace: shared-workspace

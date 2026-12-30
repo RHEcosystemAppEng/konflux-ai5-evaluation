@@ -301,7 +301,7 @@ also the component name the facts are published under in Compass.
     - name: name
       value: create-namespace
     - name: bundle
-      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/create-namespace:0.1.0
+      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/create-namespace:0.1.0@sha256:<digest>
     - name: kind
       value: task
   params:
@@ -321,7 +321,7 @@ also the component name the facts are published under in Compass.
     - name: name
       value: deploy-mcp-oci-ta
     - name: bundle
-      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/deploy-mcp-oci-ta:0.1.0
+      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/deploy-mcp-oci-ta:0.1.0@sha256:<digest>
     - name: kind
       value: task
   params:
@@ -345,7 +345,7 @@ also the component name the facts are published under in Compass.
     - name: name
       value: request-mcp-evaluation
     - name: bundle
-      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/request-mcp-evaluation:0.1.0
+      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/request-mcp-evaluation:0.1.0@sha256:<digest>
     - name: kind
       value: task
   params:
@@ -373,7 +373,7 @@ also the component name the facts are published under in Compass.
     - name: name
       value: publish-to-oci
     - name: bundle
-      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/publish-to-oci:0.1.0
+      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/publish-to-oci:0.1.0@sha256:<digest>
     - name: kind
       value: task
   params:
@@ -405,7 +405,7 @@ Add under `pipelineSpec.finally`:
     - name: name
       value: teardown-namespace
     - name: bundle
-      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/teardown-namespace:0.1.0
+      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/teardown-namespace:0.1.0@sha256:<digest>
     - name: kind
       value: task
   params:
@@ -432,7 +432,7 @@ The label is looked up on the pull request by its number:
     - name: name
       value: check-pr-label
     - name: bundle
-      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/check-pr-label:0.1.0
+      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/check-pr-label:0.1.0@sha256:<digest>
     - name: kind
       value: task
   params:
@@ -462,7 +462,7 @@ to `main`) fails `check-pr-label`, and with it the PipelineRun.
     - name: name
       value: check-pr-label
     - name: bundle
-      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/check-pr-label:0.1.0
+      value: quay.io/ecosystem-appeng/konflux-skill-evaluation/check-pr-label:0.1.0@sha256:<digest>
     - name: kind
       value: task
   params:

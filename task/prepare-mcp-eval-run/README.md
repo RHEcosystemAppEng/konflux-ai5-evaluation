@@ -39,7 +39,7 @@ namespaces and `create` on NetworkPolicies in the runner namespace.
 |---|---|---|---|
 | component-name | MCP server name; must equal the server namespace's `abevalflow/server` label | | true |
 | server-namespace | Namespace where the MCP server is deployed for this run | | true |
-| service-port | MCP server port the MCP evaluators may connect to | | true |
+| service-port | MCP server port the MCP evaluators may connect to | `8080` | false |
 | runner-pipeline-run-uid | Run identifier (the runner PipelineRun UID); lowercase DNS label, at most 63 characters | | true |
 | server-pipeline-run-uid | UID of the MCP owner's PipelineRun that requested this run, set as the `abevalflow/server-pipeline-run-uid` label on the NetworkPolicies; lowercase DNS label, at most 63 characters | | true |
 | openapi-endpoints | Comma-separated `IPv4:port` list of the external addresses the OpenAPI MCP evaluator may reach; empty means none | `""` | false |
@@ -64,8 +64,6 @@ namespaces and `create` on NetworkPolicies in the runner namespace.
     value: $(params.component-name)
   - name: server-namespace
     value: $(params.server-namespace)
-  - name: service-port
-    value: $(params.service-port)
   - name: runner-pipeline-run-uid
     value: $(context.pipelineRun.uid)
   - name: server-pipeline-run-uid

@@ -16,7 +16,7 @@ by the MCP server evaluation pipelines, who onboard MCP servers to it. Pipeline 
 ```mermaid
 flowchart LR
   subgraph konflux["Konflux tenant namespace of the MCP server"]
-    pr["PipelineRun<br/>(owner tasks)"]
+    pr["Build PipelineRun"]
     kc[/"Secret<br/>mcp-eval-#lt;mcp-server-name#gt;-kubeconfig"/]
     ips[/"Secret<br/>image-pull-secret"/]
     git[/"Secret<br/>git-secret"/]
@@ -378,45 +378,25 @@ PipelineRun of it, and read the one they created.
 #### Prerequisites
 
 1. **OpenShift Pipelines** installed on the target cluster.
-2. **Default PipelineRun timeout of 180 minutes or more.**
-   `request-mcp-evaluation` sets explicit timeouts (`pipeline: 3h`,
-   `tasks: 2h45m`, `finally: 15m`), but the cluster default applies when the
-   guard's defaulting webhook overrides the value. Keep the default at least
-   as long as the guard's cap (3h).
-
-   ```bash
-   oc patch tektonconfig config --type=merge \
-     -p '{"spec":{"pipeline":{"default-timeout-minutes":180}}}'
-   ```
-
-3. **A PipelineRun pruner for `mcp-eval-runner`.** The ResourceQuota counts
+2. **A PipelineRun pruner for `mcp-eval-runner`.** The ResourceQuota counts
    finished PipelineRuns until they are pruned. Keep finished runs long enough
    for `request-mcp-evaluation` to read their status (it checks every 15
-   seconds), for example one hour:
+   seconds), for example one day:
 
    ```bash
    oc annotate namespace mcp-eval-runner --overwrite \
      operator.tekton.dev/prune.resources=pipelinerun \
      operator.tekton.dev/prune.strategy=keep-since \
-     operator.tekton.dev/prune.keep-since=60
+     operator.tekton.dev/prune.keep-since=1440
    ```
 
    Run this after the namespace exists (the next step creates it). The
    TektonConfig `pruner` must be enabled for the annotations to take effect.
-4. **No Tekton `default-pod-template`.** Tekton copies it into every
-   PipelineRun's `taskRunTemplate.podTemplate`, which the guard denies, so
-   every evaluation request would fail.
-5. **No mutating webhooks that add labels or annotations to PipelineRuns.**
-   The guard sees the PipelineRun after mutation and allows only the
-   `abevalflow/server` and `abevalflow/server-pipeline-run-uid` labels and no
-   annotations.
 
 #### Apply the manifests
 
 Apply the manifests in this section in order: namespace and RBAC first, then
-the Pipeline, then the admission policies. The Pipeline resolves its tasks
-from the published task bundles, so the versions it references must be
-published first.
+the Pipeline, then the admission policies.
 
 ##### Namespace, ServiceAccounts, RBAC and NetworkPolicy
 
@@ -471,7 +451,7 @@ rules:
     verbs: [create, get, list, delete]
   - apiGroups: [""]
     resources: [pods, pods/log]
-    verbs: [get, list, watch]
+    verbs: [get, list]
   - apiGroups: [""]
     resources: [configmaps]
     verbs: [create, list, delete]
@@ -509,11 +489,12 @@ subjects:
 #   in the server namespace only (see the mcp-eval-runner-secret-read Role)
 # - collect-mcp-eval-results creates mcp-eval-results. RBAC cannot
 #   limit create by resourceNames, so create is allowed for any ConfigMap
-#   name; get is limited by name. The
-#   mcp-eval-runner-write-guard admission policy allows ConfigMap writes
-#   outside the runner namespace only for mcp-eval-results in mcp-eval-*
-#   namespaces. Read access cannot be narrowed that way; binding this role
-#   per server namespace instead of cluster-wide is a follow-up.
+#   name; the mcp-eval-runner-write-guard admission policy allows ConfigMap
+#   writes outside the runner namespace only for mcp-eval-results in
+#   mcp-eval-* namespaces. The owner's pipeline reads the ConfigMap with its
+#   own kubeconfig, so the runner needs no get. Read access cannot be
+#   narrowed that way; binding this role per server namespace instead of
+#   cluster-wide is a follow-up.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
@@ -606,8 +587,8 @@ metadata:
     app.kubernetes.io/name: mcp-eval
 spec:
   hard:
-    count/pipelineruns.tekton.dev: "20"
-    pods: "60"
+    count/pipelineruns.tekton.dev: "200"
+    pods: "500"
 ---
 # MCP evaluator pods get no network access unless one of the NetworkPolicies
 # below allows it: the run's own policies (created by prepare-mcp-eval-run)
@@ -702,263 +683,249 @@ metadata:
   labels:
     app.kubernetes.io/name: mcp-eval
 spec:
-  description: >-
-    Runs the MCP evaluators against an MCP server deployed in a server namespace,
-    publishes the results to Compass and writes the facts and reports back to
-    the server namespace.
+  description: Runs the MCP evaluators against an MCP server deployed in a server
+    namespace, publishes the results to Compass and writes the facts and reports back
+    to the server namespace.
   params:
-    - name: component-name
-      type: string
-      description: >-
-        MCP server name. The admission policy checks it against the requesting
-        ServiceAccount, and prepare-mcp-eval-run checks it against the run
-        namespace's abevalflow/server label.
-    - name: server-namespace
-      type: string
-      description: Namespace (mcp-eval-*) where the MCP server is deployed for this run.
-    - name: pipeline-run-uid
-      type: string
-      description: >-
-        UID of the MCP owner's Konflux PipelineRun that requested this run. Part
-        of this PipelineRun's name, set as the
-        abevalflow/server-pipeline-run-uid label on the run's TaskRuns, pods,
-        Jobs, ConfigMaps and NetworkPolicies, and recorded as the pipeline run
-        ID in report provenance.
-    - name: service-name
-      type: string
-      default: mcp-server
-      description: MCP server Service name in the server namespace.
-    - name: service-port
-      type: string
-      default: "8080"
-      description: MCP server port.
-    - name: mcp-path
-      type: string
-      default: /mcp
-      description: MCP endpoint path on the server.
-    - name: openapi-url
-      type: string
-      default: ""
-      description: Optional OpenAPI spec URL for the conformance MCP evaluator.
-    - name: openapi-endpoints
-      type: string
-      default: ""
-      description: Comma-separated IPv4:port list the OpenAPI MCP evaluator may reach.
-    - name: source-artifact
-      type: string
-      description: Trusted artifact holding the MCP server source.
-    - name: image-pull-secret
-      type: string
-      default: image-pull-secret
-      description: >-
-        Name of the pull Secret for the source artifact; the runner can read
-        it only under the name create-namespace granted.
-    - name: run-behavioral
-      type: string
-      default: "false"
-      description: Run the behavioral MCP evaluator when "true".
+  - name: component-name
+    type: string
+    description: MCP server name. The admission policy checks it against the requesting
+      ServiceAccount, and prepare-mcp-eval-run checks it against the run namespace's
+      abevalflow/server label.
+  - name: server-namespace
+    type: string
+    description: Namespace (mcp-eval-*) where the MCP server is deployed for this
+      run.
+  - name: pipeline-run-uid
+    type: string
+    description: UID of the MCP owner's Konflux PipelineRun that requested this run.
+      Part of this PipelineRun's name, set as the abevalflow/server-pipeline-run-uid
+      label on the run's TaskRuns, pods, Jobs, ConfigMaps and NetworkPolicies, and
+      recorded as the pipeline run ID in report provenance.
+  - name: service-name
+    type: string
+    default: mcp-server
+    description: MCP server Service name in the server namespace.
+  - name: service-port
+    type: string
+    default: '8080'
+    description: MCP server port.
+  - name: mcp-path
+    type: string
+    default: /mcp
+    description: MCP endpoint path on the server.
+  - name: openapi-url
+    type: string
+    default: ''
+    description: Optional OpenAPI spec URL for the conformance MCP evaluator.
+  - name: openapi-endpoints
+    type: string
+    default: ''
+    description: Comma-separated IPv4:port list the OpenAPI MCP evaluator may reach.
+  - name: source-artifact
+    type: string
+    description: Trusted artifact holding the MCP server source.
+  - name: image-pull-secret
+    type: string
+    default: image-pull-secret
+    description: Name of the pull Secret for the source artifact; the runner can read
+      it only under the name create-namespace granted.
+  - name: run-behavioral
+    type: string
+    default: 'false'
+    description: Run the behavioral MCP evaluator when "true".
   workspaces:
-    - name: data
-      description: >-
-        Run workspace shared by every task: the facts and the reports.
-        request-mcp-evaluation binds it to a fresh volumeClaimTemplate.
+  - name: data
+    description: 'Run workspace shared by every task: the facts and the reports. request-mcp-evaluation
+      binds it to a fresh volumeClaimTemplate.'
   tasks:
-    - name: prepare-mcp-eval-run
-      taskRef:
-        resolver: bundles
-        params:
-          - name: name
-            value: prepare-mcp-eval-run
-          - name: bundle
-            value: quay.io/ecosystem-appeng/konflux-skill-evaluation/prepare-mcp-eval-run:0.1.0
-          - name: kind
-            value: task
+  - name: prepare-mcp-eval-run
+    taskRef:
+      resolver: bundles
       params:
-        - name: component-name
-          value: $(params.component-name)
-        - name: server-namespace
-          value: $(params.server-namespace)
-        - name: service-port
-          value: $(params.service-port)
-        - name: runner-pipeline-run-uid
-          value: "$(context.pipelineRun.uid)"
-        - name: server-pipeline-run-uid
-          value: $(params.pipeline-run-uid)
-        - name: openapi-endpoints
-          value: $(params.openapi-endpoints)
-    - name: wait-ready
-      runAfter: [prepare-mcp-eval-run]
-      taskRef:
-        resolver: bundles
-        params:
-          - name: name
-            value: wait-ready
-          - name: bundle
-            value: quay.io/ecosystem-appeng/konflux-skill-evaluation/wait-ready:0.1.0
-          - name: kind
-            value: task
+      - name: name
+        value: prepare-mcp-eval-run
+      - name: bundle
+        value: quay.io/ecosystem-appeng/konflux-skill-evaluation/prepare-mcp-eval-run:0.1.0@sha256:<digest>
+      - name: kind
+        value: task
+    params:
+    - name: component-name
+      value: $(params.component-name)
+    - name: server-namespace
+      value: $(params.server-namespace)
+    - name: runner-pipeline-run-uid
+      value: $(context.pipelineRun.uid)
+    - name: server-pipeline-run-uid
+      value: $(params.pipeline-run-uid)
+    - name: openapi-endpoints
+      value: $(params.openapi-endpoints)
+  - name: wait-ready
+    runAfter:
+    - prepare-mcp-eval-run
+    taskRef:
+      resolver: bundles
       params:
-        - name: namespace-name
-          value: $(params.server-namespace)
+      - name: name
+        value: wait-ready
+      - name: bundle
+        value: quay.io/ecosystem-appeng/konflux-skill-evaluation/wait-ready:0.1.0@sha256:<digest>
+      - name: kind
+        value: task
+    params:
+    - name: namespace-name
+      value: $(params.server-namespace)
+  - name: mcp-static-eval-oci-ta
     # Reads the owner's pull Secret into an in-memory volume that only its
     # pull step mounts, then pulls the source artifact with it.
-    - name: mcp-static-eval-oci-ta
-      runAfter: [wait-ready]
-      taskRef:
-        resolver: bundles
-        params:
-          - name: name
-            value: mcp-static-eval-oci-ta
-          - name: bundle
-            value: quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-static-eval-oci-ta:0.1.0
-          - name: kind
-            value: task
+    runAfter:
+    - wait-ready
+    taskRef:
+      resolver: bundles
       params:
-        - name: SOURCE_ARTIFACT
-          value: $(params.source-artifact)
-        - name: use-pull-secret
-          value: "true"
-        - name: server-namespace
-          value: $(params.server-namespace)
-        - name: image-pull-secret
-          value: $(params.image-pull-secret)
-      workspaces:
-        - name: reports
-          workspace: data
-    - name: mcp-conformance-eval
-      runAfter: [mcp-static-eval-oci-ta]
-      taskRef:
-        resolver: bundles
-        params:
-          - name: name
-            value: mcp-conformance-eval
-          - name: bundle
-            value: quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-conformance-eval:0.1.0
-          - name: kind
-            value: task
+      - name: name
+        value: mcp-static-eval-oci-ta
+      - name: bundle
+        value: quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-static-eval-oci-ta:0.1.0@sha256:<digest>
+      - name: kind
+        value: task
+    params:
+    - name: SOURCE_ARTIFACT
+      value: $(params.source-artifact)
+    - name: use-pull-secret
+      value: 'true'
+    - name: server-namespace
+      value: $(params.server-namespace)
+    workspaces:
+    - name: reports
+      workspace: data
+  - name: mcp-conformance-eval
+    runAfter:
+    - mcp-static-eval-oci-ta
+    taskRef:
+      resolver: bundles
       params:
-        - name: server-namespace
-          value: $(params.server-namespace)
-        - name: service-name
-          value: $(params.service-name)
-        - name: service-port
-          value: $(params.service-port)
-        - name: mcp-path
-          value: $(params.mcp-path)
-        - name: openapi-url
-          value: $(params.openapi-url)
-        - name: runner-pipeline-run-uid
-          value: "$(context.pipelineRun.uid)"
-        - name: component-name
-          value: $(params.component-name)
-        - name: server-pipeline-run-uid
-          value: $(params.pipeline-run-uid)
-      workspaces:
-        - name: reports
-          workspace: data
+      - name: name
+        value: mcp-conformance-eval
+      - name: bundle
+        value: quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-conformance-eval:0.1.0@sha256:<digest>
+      - name: kind
+        value: task
+    params:
+    - name: server-namespace
+      value: $(params.server-namespace)
+    - name: openapi-url
+      value: $(params.openapi-url)
+    - name: runner-pipeline-run-uid
+      value: $(context.pipelineRun.uid)
+    - name: component-name
+      value: $(params.component-name)
+    - name: server-pipeline-run-uid
+      value: $(params.pipeline-run-uid)
+    workspaces:
+    - name: reports
+      workspace: data
+  - name: mcp-behavioral-eval
     # Skipped unless the owner asked for it. A task skipped by its own when
     # clause does not skip the tasks after it.
-    - name: mcp-behavioral-eval
-      runAfter: [mcp-conformance-eval]
-      when:
-        - input: $(params.run-behavioral)
-          operator: in
-          values: ["true"]
-      taskRef:
-        resolver: bundles
-        params:
-          - name: name
-            value: mcp-behavioral-eval
-          - name: bundle
-            value: quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-behavioral-eval:0.1.0
-          - name: kind
-            value: task
+    runAfter:
+    - mcp-conformance-eval
+    when:
+    - input: $(params.run-behavioral)
+      operator: in
+      values:
+      - 'true'
+    taskRef:
+      resolver: bundles
       params:
-        - name: server-namespace
-          value: $(params.server-namespace)
-        - name: service-name
-          value: $(params.service-name)
-        - name: service-port
-          value: $(params.service-port)
-        - name: mcp-path
-          value: $(params.mcp-path)
-        - name: component-name
-          value: $(params.component-name)
-        - name: runner-pipeline-run-uid
-          value: "$(context.pipelineRun.uid)"
-        - name: server-pipeline-run-uid
-          value: $(params.pipeline-run-uid)
-      workspaces:
-        - name: reports
-          workspace: data
-    - name: generate-compass-facts
-      runAfter: [mcp-behavioral-eval]
-      taskRef:
-        resolver: bundles
-        params:
-          - name: name
-            value: generate-compass-facts
-          - name: bundle
-            value: quay.io/ecosystem-appeng/konflux-skill-evaluation/generate-compass-facts:0.1.0
-          - name: kind
-            value: task
+      - name: name
+        value: mcp-behavioral-eval
+      - name: bundle
+        value: quay.io/ecosystem-appeng/konflux-skill-evaluation/mcp-behavioral-eval:0.1.0@sha256:<digest>
+      - name: kind
+        value: task
+    params:
+    - name: server-namespace
+      value: $(params.server-namespace)
+    - name: component-name
+      value: $(params.component-name)
+    - name: runner-pipeline-run-uid
+      value: $(context.pipelineRun.uid)
+    - name: server-pipeline-run-uid
+      value: $(params.pipeline-run-uid)
+    workspaces:
+    - name: reports
+      workspace: data
+  - name: generate-compass-facts
+    runAfter:
+    - mcp-behavioral-eval
+    taskRef:
+      resolver: bundles
       params:
-        - name: component-name
-          value: $(params.component-name)
-      workspaces:
-        - name: reports
-          workspace: data
+      - name: name
+        value: generate-compass-facts
+      - name: bundle
+        value: quay.io/ecosystem-appeng/konflux-skill-evaluation/generate-compass-facts:0.1.0@sha256:<digest>
+      - name: kind
+        value: task
+    params:
+    - name: component-name
+      value: $(params.component-name)
+    workspaces:
+    - name: reports
+      workspace: data
+  - name: publish-to-compass
     # Compass publishing happens on every run; there is no owner switch.
-    - name: publish-to-compass
-      runAfter: [generate-compass-facts]
-      taskRef:
-        resolver: bundles
-        params:
-          - name: name
-            value: publish-to-compass
-          - name: bundle
-            value: quay.io/ecosystem-appeng/konflux-skill-evaluation/publish-to-compass:0.1.0
-          - name: kind
-            value: task
+    runAfter:
+    - generate-compass-facts
+    taskRef:
+      resolver: bundles
       params:
-        - name: dry-run
-          value: "false"
-        - name: runner-pipeline-run-uid
-          value: "$(context.pipelineRun.uid)"
-        - name: component-name
-          value: $(params.component-name)
-        - name: server-pipeline-run-uid
-          value: $(params.pipeline-run-uid)
-      workspaces:
-        - name: reports
-          workspace: data
+      - name: name
+        value: publish-to-compass
+      - name: bundle
+        value: quay.io/ecosystem-appeng/konflux-skill-evaluation/publish-to-compass:0.1.0@sha256:<digest>
+      - name: kind
+        value: task
+    params:
+    - name: dry-run
+      value: 'false'
+    - name: runner-pipeline-run-uid
+      value: $(context.pipelineRun.uid)
+    - name: component-name
+      value: $(params.component-name)
+    - name: server-pipeline-run-uid
+      value: $(params.pipeline-run-uid)
+    workspaces:
+    - name: reports
+      workspace: data
   finally:
-    # Writes the results back to the run
-    # namespace and deletes this run's Jobs, ConfigMaps and NetworkPolicies.
-    - name: collect-mcp-eval-results
-      taskRef:
-        resolver: bundles
-        params:
-          - name: name
-            value: collect-mcp-eval-results
-          - name: bundle
-            value: quay.io/ecosystem-appeng/konflux-skill-evaluation/collect-mcp-eval-results:0.1.0
-          - name: kind
-            value: task
+  # Writes the results back to the run
+  # namespace and deletes this run's Jobs, ConfigMaps and NetworkPolicies.
+  - name: collect-mcp-eval-results
+    taskRef:
+      resolver: bundles
       params:
-        - name: server-namespace
-          value: $(params.server-namespace)
-        - name: runner-pipeline-run-uid
-          value: "$(context.pipelineRun.uid)"
-        - name: pipeline-status
-          value: $(tasks.status)
-        - name: component-name
-          value: $(params.component-name)
-        - name: server-pipeline-run-uid
-          value: $(params.pipeline-run-uid)
-      workspaces:
-        - name: data
-          workspace: data
+      - name: name
+        value: collect-mcp-eval-results
+      - name: bundle
+        value: quay.io/ecosystem-appeng/konflux-skill-evaluation/collect-mcp-eval-results:0.1.0@sha256:<digest>
+      - name: kind
+        value: task
+    params:
+    - name: server-namespace
+      value: $(params.server-namespace)
+    - name: runner-pipeline-run-uid
+      value: $(context.pipelineRun.uid)
+    - name: pipeline-status
+      value: $(tasks.status)
+    - name: component-name
+      value: $(params.component-name)
+    - name: server-pipeline-run-uid
+      value: $(params.pipeline-run-uid)
+    workspaces:
+    - name: data
+      workspace: data
 ```
 
 ##### PipelineRun guard
@@ -1317,25 +1284,21 @@ one runner PipelineRun.
   rights in `mcp-eval-runner`. The guard pins `mcp-eval-runner-sa`, so
   owners cannot use it. Maintainers should not run other workloads in the
   namespace.
-- **Static evaluation extracts owner source in a privileged pod.** The
-  `mcp-static-eval-oci-ta` task extracts the owner's trusted artifact in a
-  pod that holds the runner SA token, which can read the owner's pull Secret.
-  The credentials go to an in-memory volume that only the pull step mounts,
-  and that step deletes them when it ends. After extraction, the task deletes
-  symlinks from the extracted source to prevent path traversal during the
-  scan. Running the scan as a Job under the `default` ServiceAccount is a
-  follow-up.
+- **Static evaluation scans owner source in a pod that holds the runner SA
+  token.** The token is masked in the scan step, so the untrusted source
+  cannot call the API, but the step's network egress is open. The pull
+  credentials go to an in-memory volume that only the pull step mounts, and
+  that step deletes them when it ends.
 - **Owners still choose what is evaluated.** They deploy their own server and
   supply the source artifact. The runner generates every fact itself, but
   the facts describe what the owner deployed.
 
 ### 5. Secrets
 
-Create them in `mcp-eval-runner`. Only the runner uses them: the runner's
-the evaluator Jobs that need a Secret mount it. The runner ServiceAccount
-cannot read them. The tasks do not check
-that the Secrets exist before they run, so verify them once after setup
-(leave out `mcp-eval-ca` if you did not create it):
+Create them in `mcp-eval-runner`. Only the evaluator Jobs use them, by
+mounting the Secret they need; the runner ServiceAccount cannot read them.
+The tasks do not check that the Secrets exist before they run, so verify
+them once after setup (leave out `mcp-eval-ca` if you did not create it):
 
 ```bash
 oc get secrets -n mcp-eval-runner \
@@ -1904,17 +1867,17 @@ oc delete pipelineruns -n mcp-eval-runner -l abevalflow/server=<mcp-server-name>
 ### Publish a new task version
 
 Each task is published as a versioned bundle at
-`quay.io/ecosystem-appeng/konflux-skill-evaluation/<task>:<version>`, which is
-what MCP server pipelines reference in their `.tekton/*.yaml` files. After
-publishing a new version, MCP server owners update the tag there. Existing pipelines keep using the version
-they reference.
+`quay.io/ecosystem-appeng/konflux-skill-evaluation/<task>:<version>@sha256:<digest>`,
+which is what MCP server pipelines reference in their `.tekton/*.yaml`
+files. After publishing a new version, MCP server owners update the digest
+there. Existing pipelines keep using the version they reference.
 
 The runner Pipeline references its tasks (`prepare-mcp-eval-run`,
 `wait-ready`, the MCP evaluators, `generate-compass-facts`,
-`publish-to-compass` and `collect-mcp-eval-results`) by bundle tag in
+`publish-to-compass` and `collect-mcp-eval-results`) by bundle digest in
 the [Runner Pipeline](#runner-pipeline) section of this guide. Owners do not
 reference them. To roll out a new version of one of them, publish it, update
-the tag in the Pipeline manifest and re-apply it
+the digest in the Pipeline manifest and re-apply it
 ([Apply the manifests](#apply-the-manifests)). Running PipelineRuns keep
 the Pipeline they started with.
 
