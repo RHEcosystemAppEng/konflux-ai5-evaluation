@@ -7,16 +7,12 @@ spec:
   backoffLimit: 0
   activeDeadlineSeconds: ${JOB_TIMEOUT}
   template:
-    metadata:
-      labels:
-        abevalflow/mcp-client: "true"
-        abevalflow/llm-access: "true"
     spec:
       restartPolicy: Never
       volumes:
         - name: internal-ca
           secret:
-            secretName: ${CA_SECRET}
+            secretName: mcp-eval-llm-ca
             optional: true
       containers:
         - name: mcpchecker
@@ -52,33 +48,37 @@ spec:
             - name: OPENAI_API_KEY
               valueFrom:
                 secretKeyRef:
-                  name: ${AGENT_SECRET}
+                  name: ${LLM_SECRET}
                   key: openai-api-key
+                  optional: true
             - name: OPENAI_BASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: ${AGENT_SECRET}
+                  name: ${LLM_SECRET}
                   key: openai-base-url
+                  optional: true
             - name: ANTHROPIC_API_KEY
               valueFrom:
                 secretKeyRef:
-                  name: ${AGENT_SECRET}
+                  name: ${LLM_SECRET}
                   key: anthropic-api-key
+                  optional: true
             - name: ANTHROPIC_BASE_URL
               valueFrom:
                 secretKeyRef:
-                  name: ${AGENT_SECRET}
+                  name: ${LLM_SECRET}
                   key: anthropic-base-url
+                  optional: true
             - name: AGENT_LLM_MODEL
               valueFrom:
                 secretKeyRef:
-                  name: ${AGENT_SECRET}
-                  key: model-name
+                  name: ${LLM_SECRET}
+                  key: agent-model-name
             - name: JUDGE_LLM_MODEL
               valueFrom:
                 secretKeyRef:
-                  name: ${JUDGE_SECRET}
-                  key: model-name
+                  name: ${LLM_SECRET}
+                  key: judge-model-name
           volumeMounts:
             - name: internal-ca
               mountPath: /tmp/ca

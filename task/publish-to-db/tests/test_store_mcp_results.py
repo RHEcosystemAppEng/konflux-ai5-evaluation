@@ -105,8 +105,8 @@ class StoreMcpResultsTests(unittest.TestCase):
     def test_compass_fact_mapping(self):
         entity = "mcpserver:ai5-marketplace/test-mcp"
         other_entity = "mcpserver:ai5-marketplace/other-mcp"
-        ref = "abevalflow:default/mcp_http_support"
-        other_ref = "abevalflow:default/mcp_protocol_compliance"
+        ref = "ai5-evaluation:default/mcp_http_support"
+        other_ref = "ai5-evaluation:default/mcp_protocol_compliance"
         self.scorecard.write_text(json.dumps({"phases": {
             "conformance-eval": {"checks": {
                 "http-support": {"fact_ref": ref},

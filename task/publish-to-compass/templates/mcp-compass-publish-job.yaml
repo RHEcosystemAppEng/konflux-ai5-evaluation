@@ -9,7 +9,7 @@ spec:
   template:
     metadata:
       labels:
-        abevalflow/compass-access: "true"
+        ai5-evaluation/compass-access: "true"
     spec:
       restartPolicy: Never
       volumes:

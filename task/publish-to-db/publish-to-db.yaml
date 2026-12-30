@@ -4,14 +4,12 @@ metadata:
   name: publish-to-db
   labels:
     app.kubernetes.io/version: "0.1.0"
-    app.kubernetes.io/name: abevalflow
-    app.kubernetes.io/component: konflux
 spec:
   description: Store MCP check results in PostgreSQL from a Job on the target cluster.
   params:
     - name: mcp-eval-image
       type: string
-      default: "quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1"
+      default: "quay.io/ecosystem-appeng/konflux-skill-evaluation/ai5-evaluation-mcp-eval:0.1"
       description: MCP evaluation image containing the database writer.
     - name: summary-dir
       type: string

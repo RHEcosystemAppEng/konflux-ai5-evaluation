@@ -7,8 +7,6 @@ metadata:
   name: check-pr-label
   labels:
     app.kubernetes.io/version: "0.1.0"
-    app.kubernetes.io/name: abevalflow
-    app.kubernetes.io/component: konflux
 spec:
   description: >-
     Checks whether a target PR label is present on a specific pull/merge request

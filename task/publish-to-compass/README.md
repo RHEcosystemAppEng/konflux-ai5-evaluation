@@ -10,7 +10,7 @@ shared MCP image. Publishing defaults to dry-run mode.
 
 | name | description | default value | required |
 |---|---|---|---|
-| mcp-eval-image | Image containing the publisher code and Job template | `quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1` | false |
+| mcp-eval-image | Image containing the publisher code and Job template | `quay.io/ecosystem-appeng/konflux-skill-evaluation/ai5-evaluation-mcp-eval:0.1` | false |
 | facts-dir | Workspace-relative directory containing fact payload JSON files | `facts` | false |
 | fact-schema | Compass fact JSON Schema filename in `/opt/schemas` | `compass_fact_schema.json` | false |
 | namespace-name | Ephemeral namespace on the target cluster | | true |

@@ -4,8 +4,6 @@ metadata:
   name: generate-compass-facts
   labels:
     app.kubernetes.io/version: "0.1.0"
-    app.kubernetes.io/name: abevalflow
-    app.kubernetes.io/component: konflux
 spec:
   description: >-
     Generate Compass SoundCheck fact payloads from evaluation phase
@@ -16,7 +14,7 @@ spec:
   params:
     - name: mcp-eval-image
       type: string
-      default: "quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1"
+      default: "quay.io/ecosystem-appeng/konflux-skill-evaluation/ai5-evaluation-mcp-eval:0.1"
     - name: summary-dir
       type: string
       default: "reports"

@@ -13,9 +13,9 @@
   MCP server. Tests tool correctness, edge-case handling, and sensitive
   data redaction using configurable task suites.
 - Runs mcpchecker as a Kubernetes Job on the target cluster.
-- Copies LLM secrets (agent, judge, CA) from the target cluster's default
-  namespace (configurable) into the target cluster's ephemeral namespace.
+- Copies the MCP owner's single LLM Secret from the Konflux TaskRun namespace
+  into the target cluster's ephemeral namespace (credentials,
+  agent-model-name, judge-model-name, optional ca.crt).
 - Aggregates mcpchecker results with pass / fail / not_evaluated recommendation; threshold
   is hardcoded in the `abevalflow` library and is not yet configurable
   per task.
-- Label the applied Job pod template with `abevalflow/mcp-client=true` and `abevalflow/llm-access=true` so namespace policies grant MCP and declared LLM access.

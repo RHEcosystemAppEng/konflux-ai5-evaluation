@@ -14,4 +14,4 @@
 - Target-cluster Secret copying, temporary ConfigMap mounting, and publisher
   Job lifecycle management.
 - Task-owned Compass fact schema and validation module.
-- Label the applied Job pod template with `abevalflow/compass-access=true` so namespace policies grant declared Compass access only.
+- Label the applied Job pod template with `ai5-evaluation/compass-access=true` so namespace policies grant declared Compass access only.

@@ -16,8 +16,7 @@ spec:
     within the namespace. Helm hooks and CRD installation are disabled.
     Charts cannot enable host networking or install NetworkPolicies or cluster-wide
     roles and bindings. Chart Roles can grant approved reads to chart ServiceAccounts
-    within the evaluation namespace. Charts cannot set reserved abevalflow/ labels;
-    the Task labels chart Pods abevalflow/mcp-server=true.
+    within the evaluation namespace.
   params:
     - name: namespace-name
       type: string
@@ -27,7 +26,7 @@ spec:
       description: Built container image reference from the Snapshot
     - name: mcp-eval-image
       type: string
-      default: "quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1"
+      default: "quay.io/ecosystem-appeng/konflux-skill-evaluation/ai5-evaluation-mcp-eval:0.1"
       description: >-
         MCP eval image with Helm, tar, and pipeline tooling baked in.
         Used for the Helm deployment step.

@@ -16,7 +16,7 @@
 #   - MCP eval and Compass fact scripts, schemas, job templates, and suites
 #
 # Build from repo root (COPY needs repo-root context):
-#   podman build -t quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1 \
+#   podman build -t quay.io/ecosystem-appeng/konflux-skill-evaluation/ai5-evaluation-mcp-eval:0.1 \
 #     -f containers/mcp-eval/Containerfile .
 
 # ── Stage 1: mcpchecker-runner (source for mcpchecker binary) ──
