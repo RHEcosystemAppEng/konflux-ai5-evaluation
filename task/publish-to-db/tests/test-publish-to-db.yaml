@@ -16,7 +16,7 @@ spec:
               name: publish-to-db-test-assets
         steps:
           - name: test-and-create-fixtures
-            image: &mcp-image quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1@sha256:bb42682dc82aabf8da097e6f9d40b847d747b6e2c909dd2e3b1df9a504509701
+            image: &mcp-image quay.io/ecosystem-appeng/konflux-skill-evaluation/ai5-evaluation-mcp-eval:0.1@sha256:bb42682dc82aabf8da097e6f9d40b847d747b6e2c909dd2e3b1df9a504509701
             securityContext:
               runAsUser: 0
             volumeMounts:
@@ -63,7 +63,7 @@ spec:
               cat > "$REPORTS_PATH/facts/http-support.json" <<'JSON'
               {"facts":[{
                 "entityRef":"mcpserver:ai5-marketplace/test-mcp",
-                "factRef":"abevalflow:default/mcp_http_support",
+                "factRef":"ai5-evaluation:default/mcp_http_support",
                 "data":{"passed":true}
               }]}
               JSON
@@ -163,7 +163,7 @@ spec:
                 IF NOT EXISTS (
                   SELECT 1 FROM public.mcp_check_results
                   WHERE phase = 'conformance-eval' AND check_id = 'http-support'
-                    AND fact_ref = 'abevalflow:default/mcp_http_support'
+                    AND fact_ref = 'ai5-evaluation:default/mcp_http_support'
                     AND entity_ref = 'mcpserver:ai5-marketplace/test-mcp'
                 ) THEN RAISE EXCEPTION 'Missing Compass fact reference';
                 END IF;

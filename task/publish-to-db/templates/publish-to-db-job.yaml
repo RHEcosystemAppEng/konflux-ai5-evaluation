@@ -9,7 +9,7 @@ spec:
   template:
     metadata:
       labels:
-        abevalflow/database-access: "true"
+        ai5-evaluation/database-access: "true"
     spec:
       automountServiceAccountToken: false
       restartPolicy: Never

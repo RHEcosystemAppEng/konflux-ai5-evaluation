@@ -13,14 +13,11 @@ configurable task suites.
 | service-name | K8s Service name of deployed MCP server | `mcp-server` | false |
 | service-port | Port MCP server listens on | `8080` | false |
 | job-timeout | Timeout for mcpchecker Job (seconds) | `7200` | false |
-| llm-agent-secret | Secret name for LLM agent credentials | `mcp-eval-llm-agent` | false |
-| llm-judge-secret | Secret name for judge LLM model | `mcp-eval-llm-judge` | false |
-| llm-ca-secret | Secret name for CA cert bundle for internal LLM endpoints | `mcp-eval-ca` | false |
-| mcp-eval-image | MCP eval image with mcpchecker and pipeline code | `quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1` | false |
+| llm-secret | MCP owner's LLM Secret in the Konflux TaskRun namespace, copied into the ephemeral namespace | `mcp-eval-llm` | false |
+| mcp-eval-image | MCP eval image with mcpchecker and pipeline code | `quay.io/ecosystem-appeng/konflux-skill-evaluation/ai5-evaluation-mcp-eval:0.1` | false |
 | mcp-path | URL path suffix for MCP Streamable HTTP endpoint | `/mcp` | false |
 | job-template | Relative path to the Kubernetes Job template (from task directory) | `templates/mcp-behavioral-eval-job.yaml` | false |
 | suites-dir | Relative path to the mcpchecker task suites directory (from task directory) | `suites/default` | false |
-| secrets-namespace | Namespace on the target cluster where LLM secrets are stored | `mcp-eval-secrets` | false |
 | pipeline-run-id | Pipeline run ID for provenance tracking and unique job naming | `""` | false |
 | component-name | MCP server name being evaluated | | true |
 
@@ -39,15 +36,13 @@ configurable task suites.
 
 ## Secrets
 
-Secrets are read from the **target test cluster** (in the namespace
-specified by the `secrets-namespace` param, default `mcp-eval-secrets`) and copied into the
-ephemeral evaluation namespace.
+The LLM Secret is provided by the MCP server owner in the Konflux TaskRun
+namespace and copied into the ephemeral evaluation namespace before the
+mcpchecker Job starts.
 
 | Secret (param) | Keys | Source | Purpose |
 |---|---|---|---|
-| `llm-agent-secret` (default `mcp-eval-llm-agent`) | `openai-api-key`, `openai-base-url`, `anthropic-api-key`, `anthropic-base-url`, `model-name` | Target cluster (`secrets-namespace`) | LLM agent credentials for mcpchecker. |
-| `llm-judge-secret` (default `mcp-eval-llm-judge`) | `model-name` | Target cluster (`secrets-namespace`) | Judge LLM model name. |
-| `llm-ca-secret` (default `mcp-eval-ca`) | `ca.crt` | Target cluster (`secrets-namespace`) | CA certificate bundle for internal LLM endpoints. |
+| `llm-secret` (default `mcp-eval-llm`) | `openai-api-key`, `openai-base-url`, `anthropic-api-key`, `anthropic-base-url` (fill only the active provider), required `agent-model-name` (agent) and `judge-model-name` (judge), optional `ca.crt` | Konflux TaskRun namespace | LLM credentials for mcpchecker (agent and judge). `ca.crt` is mounted into the mcpchecker trust store for internal LLM endpoints (TLS uses default system CAs when absent). |
 
 ## Usage
 

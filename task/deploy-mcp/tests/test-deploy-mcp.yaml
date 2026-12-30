@@ -16,7 +16,7 @@ spec:
               name: deploy-mcp-policy-guard
         steps:
           - name: run
-            image: quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1
+            image: quay.io/ecosystem-appeng/konflux-skill-evaluation/ai5-evaluation-mcp-eval:0.1
             env:
               - name: POLICY_GUARD
                 value: /mnt/policy-guard/policy_guard.py
@@ -72,24 +72,8 @@ spec:
       taskRef:
         name: create-namespace
       params:
-        - name: component-name
-          value: "deploy-test"
         - name: pipeline-run-uid
           value: "$(context.pipelineRun.uid)"
-        - name: pipeline-sa-name
-          value: "appstudio-pipeline"
-        - name: pipeline-sa-namespace
-          value: "$(context.pipelineRun.namespace)"
-        - name: llm-agent-secret
-          value: ""
-        - name: llm-judge-secret
-          value: ""
-        - name: compass-secret
-          value: ""
-        - name: dns-namespace
-          value: "kube-system"
-        - name: dns-port
-          value: "53"
       workspaces:
         - name: target-kubeconfig
           workspace: tests-workspace
@@ -284,9 +268,9 @@ spec:
               echo "Release name: ${RELEASE_NAME}"
 
               MCP_SERVER=$(kubectl get deployment test-mcp-server -n "${NAMESPACE}" \
-                -o jsonpath='{.spec.template.metadata.labels.abevalflow/mcp-server}')
+                -o jsonpath='{.spec.template.metadata.labels.ai5-evaluation/mcp-server}')
               if [ "$MCP_SERVER" != true ]; then
-                echo "FAIL: Deployment Pod template missing the abevalflow/mcp-server label"
+                echo "FAIL: Deployment Pod template missing the ai5-evaluation/mcp-server label"
                 exit 1
               fi
               ENV_WINDOW=$(kubectl get deployment test-mcp-server -n "$NAMESPACE" \
@@ -301,7 +285,7 @@ spec:
               kubectl get networkpolicy mcp-eval-default-deny -n "$NAMESPACE"
               kubectl wait -n "$NAMESPACE" --for=condition=Available --timeout=120s deployment/test-mcp-server
               MCP_IP=$(kubectl get service test-mcp-server -n "$NAMESPACE" -o jsonpath='{.spec.clusterIP}')
-              kubectl run check-mcp -n "$NAMESPACE" --labels=abevalflow/mcp-client=true --restart=Never \
+              kubectl run check-mcp -n "$NAMESPACE" --labels=ai5-evaluation/mcp-client=true --restart=Never \
                 --image=registry.access.redhat.com/ubi9/python-312:latest --command -- \
                 python3 -c 'import socket, sys; socket.create_connection((sys.argv[1], 8080), timeout=10).close()' "$MCP_IP"
               kubectl wait -n "$NAMESPACE" --for=jsonpath='{.status.phase}'=Succeeded --timeout=120s pod/check-mcp

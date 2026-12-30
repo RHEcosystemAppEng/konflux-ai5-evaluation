@@ -108,7 +108,7 @@ spec:
                               # /workspace/reports: place the CA there.
                               cp /etc/test-ca/ca.crt "$WS/ca.crt"
                               mkdir -p "$WS/facts" "$WS/reports" "$WS/results"
-                              echo '{"facts": [{"factRef": "abevalflow:default/mcp_secrets", "data": {"passed": true, "score": 1.0}}], "cache": true}' > "$WS/facts/abevalflow_default_mcp_secrets.json"
+                              echo '{"facts": [{"factRef": "ai5-evaluation:default/mcp_secrets", "data": {"passed": true, "score": 1.0}}], "cache": true}' > "$WS/facts/ai5-evaluation_default_mcp_secrets.json"
                               echo '{"phase": "static-eval", "passed": true, "checks": []}' > "$WS/reports/static-eval-summary.json"
                               echo '{"phase": "conformance-eval", "passed": false, "checks": []}' > "$WS/reports/conformance-eval-summary.json"
                               echo '{"phase": "behavioral-eval", "passed": true, "checks": []}' > "$WS/reports/behavioral-eval-summary.json"
@@ -197,7 +197,7 @@ spec:
                               oras pull "${IMAGE_URL}@${REFERRER_DIGEST}"
                               tar -tzf reports.tar.gz > /tmp/tar-names.txt
                               grep -qx 'summary.json' /tmp/tar-names.txt
-                              grep -qx 'facts/abevalflow_default_mcp_secrets.json' /tmp/tar-names.txt
+                              grep -qx 'facts/ai5-evaluation_default_mcp_secrets.json' /tmp/tar-names.txt
                               grep -qx 'reports/static-eval-summary.json' /tmp/tar-names.txt
                               ! grep -qx 'results/raw.json' /tmp/tar-names.txt
 
@@ -209,7 +209,7 @@ spec:
                                  and (.reports | length) == 4
                                  and ([.reports[] | select(.path == "reports/conformance-eval-summary.json" and .passed == false)] | length) == 1
                                  and ([.reports[] | select(.path == "reports/notes.txt" and (has("passed") | not))] | length) == 1
-                                 and ([.facts[] | select(.path == "facts/abevalflow_default_mcp_secrets.json" and .passed == true)] | length) == 1
+                                 and ([.facts[] | select(.path == "facts/ai5-evaluation_default_mcp_secrets.json" and .passed == true)] | length) == 1
                                  and ([.facts[] | select(.path == "facts/malformed.json" and (has("passed") | not))] | length) == 1' \
                                 summary.json > /dev/null
                               echo "referrer verified: ${REFERRER_DIGEST}"

@@ -79,7 +79,7 @@ spec:
               {
                 "facts": [
                   {
-                    "factRef": "abevalflow:default/mcp_protocol_compliance",
+                    "factRef": "ai5-evaluation:default/mcp_protocol_compliance",
                     "entityRef": "component:ai5-marketplace/test-component",
                     "data": {
                       "passed": true,

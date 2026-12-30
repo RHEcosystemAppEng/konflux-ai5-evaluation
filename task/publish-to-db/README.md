@@ -8,7 +8,7 @@ stored in `run_id` for lookup.
 Have the destination database owner apply
 [sql/001_create_mcp_tables.sql](sql/001_create_mcp_tables.sql) once through
 that database's migration process before enabling the Task. For production,
-the destination is the existing `abevalflow` database.
+the destination is the existing `ai5-evaluation` database.
 
 The role in `database-url` needs `CONNECT` on the database, `USAGE` on
 `public`, `INSERT` on `mcp_check_results`, and `SELECT` on its three key columns
@@ -43,7 +43,7 @@ fact. If `publish-to-compass` ran in dry-run mode, the fact stayed local.
 
 | name | description | default value | required |
 |---|---|---|---|
-| mcp-eval-image | MCP evaluation image containing the database writer and Job template | `quay.io/ecosystem-appeng/konflux-skill-evaluation/abevalflow-mcp-eval:0.1` | false |
+| mcp-eval-image | MCP evaluation image containing the database writer and Job template | `quay.io/ecosystem-appeng/konflux-skill-evaluation/ai5-evaluation-mcp-eval:0.1` | false |
 | summary-dir | Workspace-relative directory containing phase summary JSON files | `reports` | false |
 | facts-dir | Workspace-relative directory containing generated Compass fact files | `facts` | false |
 | scorecard-config | Scorecard YAML filename in `/opt/config`. Use the same scorecard as `generate-compass-facts`. | `scorecard.yaml` | false |
@@ -97,7 +97,7 @@ Pass the same `database-secret` and `secrets-namespace` to
 writer connects to. For a TLS Route, resolve its hostname from the target
 cluster and list the Route addresses with port 443. Keep the hostname in
 `database-tls-route-host` for TLS verification. The policy allows these
-destinations for pods labeled `abevalflow/database-access=true`.
+destinations for pods labeled `ai5-evaluation/database-access=true`.
 
 ### Future TODO
 

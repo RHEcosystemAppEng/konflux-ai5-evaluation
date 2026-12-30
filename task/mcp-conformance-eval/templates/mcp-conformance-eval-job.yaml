@@ -7,10 +7,6 @@ spec:
   backoffLimit: 0
   activeDeadlineSeconds: ${JOB_TIMEOUT}
   template:
-    metadata:
-      labels:
-        abevalflow/mcp-client: "true"
-        abevalflow/openapi-access: "true"
     spec:
       restartPolicy: Never
       containers:
